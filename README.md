@@ -25,6 +25,7 @@ A polished, modern, open-source desktop web browser built with **Python, PyQt6 a
 - **Built-in pages** — `windcros://newtab`, `history`, `bookmarks`, `downloads`, `settings`, `help`
 - **Themes & wallpapers** — dark / light / system chrome; new-tab wallpapers (Sunset, Ocean, Forest, Aurora, Gradient) or your own image
 - **Keyboard shortcuts** everywhere (press Ctrl+? — see `windcros://help`)
+- **Discord Rich Presence** (optional, off by default) — show what you're browsing in your Discord status; privacy toggles for page title/domain, elapsed timer, custom status line (Settings → Discord Rich Presence)
 
 ## Install (prebuilt)
 
@@ -128,6 +129,7 @@ src/
     settings.py         JSON settings store
     theme.py / icons.py stylesheet themes, inline SVG icon set
     dialogs.py          about / shortcuts / clear-data / certificate dialogs
+    discord_rpc.py      Discord Rich Presence (pypresence, off by default)
     url_utils.py, paths.py
 tests/                  pytest unit tests
 .github/workflows/      ci.yml, release.yml (+ composite build action)

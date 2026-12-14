@@ -24,7 +24,13 @@ from windcros.settings import Settings
 def main() -> int:
     url = sys.argv[1] if len(sys.argv) > 1 else "windcros://newtab"
     app = create_app(["windcros"])
-    services = build_services(Settings())
+    settings = Settings()
+    if os.environ.get("SMOKE_THEME"):
+        settings.set("theme", os.environ["SMOKE_THEME"])
+    if os.environ.get("SMOKE_WALLPAPER"):
+        settings.set("wallpaper", os.environ["SMOKE_WALLPAPER"])
+        settings.set("custom_wallpaper", "")
+    services = build_services(settings)
 
     def new_window(u="windcros://newtab"):
         window = MainWindow(services, [u])
@@ -34,6 +40,11 @@ def main() -> int:
     services.new_window = new_window
     print("Creating window... pid", os.getpid(), flush=True)
     window = new_window(url)
+    size_env = os.environ.get("SMOKE_SIZE", "")
+    if "x" in size_env:
+        w_px, h_px = (int(v) for v in size_env.lower().split("x", 1))
+        window.resize(w_px, h_px)
+        print(f"Resized window to {w_px}x{h_px}", flush=True)
     print("Window created, entering event loop", flush=True)
 
     def snap():

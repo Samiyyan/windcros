@@ -16,7 +16,34 @@ def test_newtab_contains_brand_and_shortcuts():
     assert "Explore without boundaries." in html
     assert "https://www.youtube.com" in html
     assert "windcros://assets/logo.png" in html
-    assert "Quick Access" in html
+    assert "quick-actions" in html
+    assert "windcros://bookmarks" in html and "windcros://settings" in html
+    assert "clockText" in html
+    assert "windcros://bridge/" in html
+
+
+def test_newtab_system_mode_marked_selected():
+    html = newtab_html(shortcuts=[], bookmarks=[], history=[], theme="dark",
+                       wallpaper_name="gradient", theme_mode="system")
+    assert 'data-mode="system" class="active"' in html
+    assert 'id="themeMenu"' in html
+
+
+def test_newtab_designed_light_theme_is_light():
+    html = newtab_html(shortcuts=[], bookmarks=[], history=[], theme="light",
+                       wallpaper_name="gradient")
+    # designed light background: white gradient, dark foreground text, no photo
+    assert "#17203f" in html
+    assert "linear-gradient(155deg,#ffffff" in html
+    assert "wallpapers/sunset.svg" not in html
+
+
+def test_newtab_has_no_emoji_or_secure_badge():
+    html = newtab_html(shortcuts=[], bookmarks=[], history=[], theme="dark",
+                       wallpaper_name="gradient", theme_mode="dark")
+    for ch in "⚡🛡🧭☀☾⌕☆↺":
+        assert ch not in html, ch
+    assert "Your browsing is secure" not in html
 
 
 def test_newtab_escapes_html():

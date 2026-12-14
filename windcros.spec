@@ -8,7 +8,7 @@ from PyInstaller.utils.hooks import collect_all
 datas = [("assets", "assets")]
 binaries = []
 hiddenimports = []
-for pkg in ("PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtWebChannel", "PyQt6.QtSvg"):
+for pkg in ("PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtWebChannel", "PyQt6.QtSvg", "pypresence"):
     try:
         d, b, h = collect_all(pkg)
         datas += d
