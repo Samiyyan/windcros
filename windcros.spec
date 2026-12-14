@@ -17,7 +17,14 @@ for pkg in ("PyQt6.QtWebEngineWidgets", "PyQt6.QtWebEngineCore", "PyQt6.QtWebCha
     except Exception:
         pass
 
-icon = "assets/windcros.ico" if sys.platform == "win32" else "assets/icon-256.png"
+if sys.platform == "win32":
+    icon = "assets/windcros.ico"
+elif sys.platform == "darwin":
+    # PyInstaller BUNDLE requires a real .icns (a PNG only works if Pillow
+    # happens to be installed to convert it — don't rely on that in CI).
+    icon = "assets/windcros.icns"
+else:
+    icon = "assets/icon-256.png"
 
 a = Analysis(
     ["src/main.py"],

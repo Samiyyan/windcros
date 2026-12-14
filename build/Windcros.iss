@@ -13,8 +13,10 @@ AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\Windcros
 DisableProgramGroupPage=yes
-LicenseFile=LICENSE
-OutputDir=dist-artifacts
+; NOTE: paths in this script are relative to the .iss file location (build/),
+; so repo-root files are referenced as ..\LICENSE, ..\dist\..., etc.
+LicenseFile=..\LICENSE
+OutputDir=..\dist-artifacts
 OutputBaseFilename=Windcros-Setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
@@ -30,7 +32,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "dist\Windcros\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\Windcros\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\Windcros"; Filename: "{app}\{#MyAppExeName}"
