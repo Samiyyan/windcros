@@ -57,7 +57,7 @@ User data (profile, history, settings) lives in the per-user app-data folder
 ## Build installers locally
 
 ```bash
-python -m pip install -r requirements-dev.txt   # adds PyInstaller + pytest
+python -m pip install -r requirements-dev.txt   # adds: PyInstaller + pytest
 ```
 
 | Platform | Command | Output |
