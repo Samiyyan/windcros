@@ -1,0 +1,105 @@
+"""Persistent JSON settings for Windcros."""
+from __future__ import annotations
+
+import json
+import threading
+from copy import deepcopy
+from pathlib import Path
+
+from .paths import config_dir, default_download_dir
+
+DEFAULT_SHORTCUTS = [
+    {"name": "YouTube", "url": "https://www.youtube.com"},
+    {"name": "Google", "url": "https://www.google.com"},
+    {"name": "GitHub", "url": "https://github.com"},
+    {"name": "Discord", "url": "https://discord.com"},
+    {"name": "Reddit", "url": "https://www.reddit.com"},
+]
+
+SEARCH_ENGINES = {
+    "google": "https://www.google.com/search?q={query}",
+    "duckduckgo": "https://duckduckgo.com/?q={query}",
+    "bing": "https://www.bing.com/search?q={query}",
+    "brave": "https://search.brave.com/search?q={query}",
+}
+
+DEFAULTS: dict = {
+    "theme": "dark",  # dark | light | system
+    "search_engine": "google",
+    "custom_search_url": "",
+    "homepage": "windcros://newtab",
+    "download_dir": "",
+    "restore_session": True,
+    "wallpaper": "sunset",  # sunset|ocean|forest|aurora|gradient
+    "custom_wallpaper": "",
+    "show_bookmarks_bar": False,
+    "disable_gpu": False,
+    "block_third_party_cookies": False,
+    "enable_javascript": True,
+    "hardware_acceleration": True,
+    "shortcuts": deepcopy(DEFAULT_SHORTCUTS),
+    "session": {"tabs": [], "active": 0},
+}
+
+
+class Settings:
+    """Thread-safe JSON-backed settings store with sensible defaults."""
+
+    def __init__(self, path: Path | None = None):
+        self._path = Path(path) if path else config_dir() / "settings.json"
+        self._lock = threading.RLock()
+        self._data: dict = deepcopy(DEFAULTS)
+        self.load()
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def load(self) -> None:
+        with self._lock:
+            if self._path.exists():
+                try:
+                    stored = json.loads(self._path.read_text(encoding="utf-8"))
+                    if isinstance(stored, dict):
+                        merged = deepcopy(DEFAULTS)
+                        merged.update(stored)
+                        self._data = merged
+                except (OSError, ValueError):
+                    pass  # corrupt settings fall back to defaults, never crash
+
+    def save(self) -> None:
+        with self._lock:
+            try:
+                self._path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._path.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(self._data, indent=2, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(self._path)
+            except OSError:
+                pass
+
+    def get(self, key: str, default=None):
+        with self._lock:
+            return self._data.get(key, deepcopy(DEFAULTS.get(key, default)))
+
+    def set(self, key: str, value) -> None:
+        with self._lock:
+            self._data[key] = value
+        self.save()
+
+    def update(self, values: dict) -> None:
+        with self._lock:
+            self._data.update(values)
+        self.save()
+
+    @property
+    def download_dir(self) -> Path:
+        raw = self.get("download_dir") or ""
+        path = Path(raw) if raw else default_download_dir()
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
+    def search_template(self) -> str:
+        if self.get("search_engine") == "custom" and self.get("custom_search_url"):
+            return self.get("custom_search_url")
+        return SEARCH_ENGINES.get(self.get("search_engine", "google"), SEARCH_ENGINES["google"])

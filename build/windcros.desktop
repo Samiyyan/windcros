@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Windcros
+Comment=Explore without boundaries.
+Exec=windcros
+Icon=windcros
+Categories=Network;WebBrowser;
+Terminal=false
+StartupWMClass=Windcros

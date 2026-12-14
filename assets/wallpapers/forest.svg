@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+<defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#06122e"/><stop offset=".6" stop-color="#12325a"/><stop offset="1" stop-color="#1d5a6b"/></linearGradient>
+<g id="p"><path d="M0 -60 L16 -20 L7 -20 L20 4 L10 4 L22 24 L-22 24 L-10 4 L-20 4 L-7 -20 L-16 -20 Z"/></g></defs>
+<rect width="1920" height="1080" fill="url(#s)"/>
+<g fill="#ffffff"><circle cx="200" cy="120" r="3" opacity=".9"/><circle cx="500" cy="80" r="2" opacity=".7"/><circle cx="800" cy="150" r="2.5" opacity=".8"/><circle cx="1200" cy="90" r="3" opacity=".9"/><circle cx="1600" cy="140" r="2" opacity=".7"/><circle cx="1750" cy="70" r="2.5" opacity=".85"/><circle cx="350" cy="260" r="2" opacity=".6"/><circle cx="1450" cy="280" r="2" opacity=".6"/><circle cx="1000" cy="220" r="2" opacity=".7"/></g>
+<circle cx="1620" cy="210" r="62" fill="#eaf4ff"/><circle cx="1595" cy="195" r="52" fill="#12325a" opacity=".92"/>
+<path d="M0 720 L480 620 L960 700 L1440 610 L1920 700 L1920 1080 L0 1080 Z" fill="#0c2740"/>
+<g fill="#081b30"><use href="#p" transform="translate(140 720) scale(1.4)"/><use href="#p" transform="translate(420 700) scale(1.1)"/><use href="#p" transform="translate(900 730) scale(1.5)"/><use href="#p" transform="translate(1350 700) scale(1.2)"/><use href="#p" transform="translate(1750 730) scale(1.6)"/></g>
+<path d="M0 840 L1920 790 L1920 1080 L0 1080 Z" fill="#04101f"/>
+<g fill="#020812"><use href="#p" transform="translate(90 900) scale(2.4)"/><use href="#p" transform="translate(330 930) scale(1.8)"/><use href="#p" transform="translate(650 905) scale(2.2)"/><use href="#p" transform="translate(1050 935) scale(1.9)"/><use href="#p" transform="translate(1400 910) scale(2.3)"/><use href="#p" transform="translate(1780 930) scale(2.5)"/><use href="#p" transform="translate(500 1030) scale(3)"/><use href="#p" transform="translate(1250 1040) scale(2.8)"/></g>
+</svg>
