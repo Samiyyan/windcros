@@ -32,6 +32,7 @@ def apply_page_settings(page, settings) -> None:
     s = page.settings()
     s.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
     s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, bool(settings.get("enable_javascript", True)))
+    s.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, not bool(settings.get("block_images", False)))
     s.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
     s.setAttribute(QWebEngineSettings.WebAttribute.PdfViewerEnabled, True)
     s.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)

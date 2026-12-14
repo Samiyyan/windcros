@@ -121,6 +121,26 @@ class Bridge(QObject):
     def setBool(self, key: str, value: bool) -> None:
         self._c.set_bool_setting(key, bool(value))
 
+    @pyqtSlot(str)
+    def setStartupMode(self, mode: str) -> None:
+        self._c.set_startup_mode(mode)
+
+    @pyqtSlot(str)
+    def setDefaultZoom(self, value: str) -> None:
+        self._c.set_default_zoom(value)
+
+    @pyqtSlot(str)
+    def setDiscordMode(self, mode: str) -> None:
+        self._c.set_discord_mode(mode)
+
+    @pyqtSlot(str)
+    def setDiscordState(self, text: str) -> None:
+        self._c.set_discord_state(text)
+
+    @pyqtSlot()
+    def promptDiscord(self) -> None:
+        self._c.prompt_discord()
+
     @pyqtSlot()
     def clearBrowsingData(self) -> None:
         self._c.clear_browsing_data_full()
@@ -149,12 +169,17 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
         html = None
         if host in ("", "newtab"):
             assets = assets_dir()
-            wallpaper_name = self._settings.get("wallpaper", "sunset")
+            wallpaper_name = self._settings.get("wallpaper", "vector")
             custom = self._settings.get("custom_wallpaper", "")
+            wallpaper_is_light = False
             if custom and Path(custom).exists():
                 wallpaper_url = Path(custom).as_uri()
             elif wallpaper_name == "gradient":
                 wallpaper_url = None
+            elif wallpaper_name == "vector":
+                wallpaper_is_light = (theme != "dark")
+                variant = "light" if wallpaper_is_light else "dark"
+                wallpaper_url = (assets / "wallpapers" / f"vector-{variant}.svg").as_uri()
             else:
                 wallpaper_url = (assets / "wallpapers" / f"{wallpaper_name}.svg").as_uri()
             html = page_templates.newtab_html(
@@ -166,6 +191,8 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
                 custom_wallpaper="",
                 logo_url=(assets / "logo.png").as_uri(),
                 wallpaper_url=wallpaper_url,
+                theme_mode=self._settings.get("theme", "dark"),
+                wallpaper_is_light=wallpaper_is_light,
             )
         elif host == "history":
             html = page_templates.history_html(self._db.history(limit=500), theme)
@@ -177,7 +204,11 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
             data = {k: self._settings.get(k) for k in
                     ("theme", "search_engine", "custom_search_url", "homepage", "download_dir",
                      "wallpaper", "custom_wallpaper", "enable_javascript", "disable_gpu",
-                     "block_third_party_cookies", "restore_session", "show_bookmarks_bar")}
+                     "block_third_party_cookies", "restore_session", "show_bookmarks_bar",
+                     "ask_download_location", "block_images", "storage_notifications",
+                     "startup_mode", "default_zoom",
+                     "discord_rpc_enabled", "discord_show_title", "discord_show_domain",
+                     "discord_show_elapsed", "discord_mode", "discord_custom_state")}
             from . import __version__
             data["_version"] = __version__
             data["_path"] = str(self._settings.path)

@@ -19,8 +19,9 @@ class TabButton(QPushButton):
         super().__init__(parent)
         self.index = index
         self.setObjectName("tabButton")
-        self.setMinimumWidth(150)
-        self.setMaximumWidth(220)
+        self.setMinimumWidth(118)
+        self.setMaximumWidth(190)
+        self.setFixedHeight(28)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._press_pos = QPoint()
         self._icon_label = QLabel(self)
@@ -33,8 +34,8 @@ class TabButton(QPushButton):
         self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close_btn.clicked.connect(self.close_requested.emit)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 4, 4)
-        layout.setSpacing(7)
+        layout.setContentsMargins(7, 3, 3, 3)
+        layout.setSpacing(6)
         layout.addWidget(self._icon_label)
         layout.addWidget(self._title_label, 1)
         layout.addWidget(self._close_btn)
@@ -46,11 +47,11 @@ class TabButton(QPushButton):
         self.style().polish(self)
         self._title_label.setText(title)
         self._title_label.setToolTip(title)
-        self._close_btn.setIcon(icons.icon("close", "#cdd6f4", 12))
+        self._close_btn.setIcon(icons.icon("close", "#8b95b0", 12))
         if icon is not None and not icon.isNull():
             self._icon_label.setPixmap(icon.pixmap(16, 16))
         else:
-            self._icon_label.setPixmap(icons.icon("globe", "#9aa3c7", 16).pixmap(16, 16))
+            self._icon_label.setPixmap(icons.icon("globe", "#8b95b0", 16).pixmap(16, 16))
 
     def mousePressEvent(self, event: QMouseEvent):
         self._press_pos = event.pos()
@@ -89,19 +90,20 @@ class TabBar(QWidget):
         super().__init__(parent)
         self.setObjectName("tabBar")
         self.setAcceptDrops(True)
+        self.setFixedHeight(38)  # one slim strip row — no tall empty band
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 2, 6, 0)
+        layout.setContentsMargins(4, 1, 6, 1)
         layout.setSpacing(4)
         self._scroll = QScrollArea(self)
         self._scroll.setWidgetResizable(True)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self._scroll.viewport().setStyleSheet("background: transparent;")
         self._container = QWidget(self._scroll)
         self._container.setStyleSheet("background: transparent;")
         self._tabs_layout = QHBoxLayout(self._container)
-        self._tabs_layout.setContentsMargins(0, 0, 0, 0)
+        self._tabs_layout.setContentsMargins(0, 2, 0, 2)
         self._tabs_layout.setSpacing(4)
         self._tabs_layout.addStretch(1)
         self._scroll.setWidget(self._container)
@@ -110,8 +112,33 @@ class TabBar(QWidget):
         self._new_btn = QPushButton("+", self)
         self._new_btn.setObjectName("newTabBtn")
         self._new_btn.setToolTip("New tab (Ctrl+T)")
+        self._new_btn.setFixedSize(28, 28)
         self._new_btn.clicked.connect(self.new_tab_requested.emit)
         layout.addWidget(self._new_btn)
+
+    def mousePressEvent(self, event):
+        # Presses that reach the tab strip background (not a tab/button)
+        # start a native system move — the usual "drag the tab strip to
+        # move the window" behaviour, now that the OS title bar is native
+        # and our strip is the topmost custom area.
+        if event.button() == Qt.MouseButton.LeftButton:
+            handle = self.window().windowHandle() if self.window() is not None else None
+            if handle is not None:
+                try:
+                    handle.startSystemMove()
+                    event.accept()
+                    return
+                except Exception:
+                    pass
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        window = self.window()
+        if window is not None and hasattr(window, "toggle_maximized"):
+            window.toggle_maximized()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def set_new_button_icon(self, color: str) -> None:
         self._new_btn.setIcon(icons.icon("plus", color, 16))

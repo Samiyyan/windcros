@@ -34,12 +34,21 @@ class DownloadManager(QObject):
         self._db = db
         self._settings = settings
         self._requests: dict[int, QWebEngineDownloadRequest] = {}  # db id -> request
+        self.ask_callback = None  # callable(filename, dir) -> path | None, set by MainWindow
 
     # -- incoming downloads ----------------------------------------------
     def handle_request(self, request: QWebEngineDownloadRequest) -> None:
         filename = request.suggestedFileName() or "download"
         directory = self._settings.download_dir
-        target = unique_path(directory, filename)
+        if self._settings.get("ask_download_location") and self.ask_callback is not None:
+            chosen = self.ask_callback(filename, directory)
+            if not chosen:
+                request.cancel()
+                return
+            target = Path(chosen)
+            directory = target.parent
+        else:
+            target = unique_path(directory, filename)
         request.setDownloadDirectory(str(directory))
         request.setDownloadFileName(target.name)
         url = request.url().toString()

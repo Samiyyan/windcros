@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QApplication
 
 from . import __app_name__, __version__
 from .database import Database
+from .discord_rpc import DiscordRPCManager
 from .downloads import DownloadManager
 from .internal import Bridge, InternalSchemeHandler  # noqa: F401  (registers windcros:// scheme on import)
 from .main_window import MainWindow, system_is_dark
@@ -22,7 +23,8 @@ from .theme import resolve_theme
 class AppServices:
     """Shared services passed to every MainWindow (multi-window support)."""
 
-    def __init__(self, settings, db, profile, download_manager, handler):
+    def __init__(self, settings, db, profile, download_manager, handler, discord_rpc=None):
+        self.discord_rpc = discord_rpc
         self.settings = settings
         self.db = db
         self.profile = profile
@@ -49,7 +51,8 @@ def build_services(settings: Settings) -> AppServices:
     handler = InternalSchemeHandler(db, settings, theme_resolver)
     profile = make_profile(settings, downloads, handler)
     profile.installUrlSchemeHandler(b"windcros", handler)
-    services = AppServices(settings, db, profile, downloads, handler)
+    discord_rpc = DiscordRPCManager(settings)
+    services = AppServices(settings, db, profile, downloads, handler, discord_rpc)
     services_ref["services"] = services
     return services
 
@@ -97,6 +100,10 @@ def run(argv=None) -> int:
         except RuntimeError:
             pass
     app.sendPostedEvents(None, 0)
+    try:
+        services.discord_rpc.close()
+    except Exception:
+        pass
     return exit_code
 
 

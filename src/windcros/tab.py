@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QUrl, pyqtSignal
 from PyQt6.QtGui import QIcon
-from PyQt6.QtWebChannel import QWebChannel
 from PyQt6.QtWidgets import QProgressBar, QVBoxLayout, QWidget
 
 from .browser_view import BrowserView
@@ -33,9 +32,9 @@ class BrowserTab(QWidget):
 
         self.view = BrowserView(profile, self)
         apply_page_settings(self.view.page(), settings)
-        channel = QWebChannel(self.view.page())
-        channel.registerObject("bridge", bridge)
-        self.view.page().setWebChannel(channel)
+        # JS bridge: pages call windcros://bridge/<action> URLs, intercepted
+        # in BrowserPage.acceptNavigationRequest (see MainWindow). No
+        # QWebChannel — its client script is not served by this Qt build.
         layout.addWidget(self.view)
 
         self.view.setZoomFactor(1.0)

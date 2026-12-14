@@ -1,5 +1,12 @@
-"""Windcros main window: custom chrome, tabs, toolbar, find bar, download tray."""
+"""Windcros main window: native OS frame, tab strip, toolbar, overlays.
+
+The window uses the operating system's own title bar and window buttons
+(rounded corners on Windows 11, Snap Layouts, accessibility, etc.).
+Only the tab strip + toolbar below it are custom-drawn.
+"""
 from __future__ import annotations
+
+from pathlib import Path
 
 from PyQt6 import sip
 from PyQt6.QtCore import Qt, QTimer, QUrl
@@ -24,47 +31,35 @@ def system_is_dark() -> bool:
     return color.lightness() < 128
 
 
-class TitleBar(QWidget):
-    def __init__(self, window, parent=None):
-        super().__init__(parent)
-        self._window = window
-        self._drag_pos = None
-        self.setObjectName("titleBar")
+STORAGE_HOOK_SCRIPT = """
+(function () {
+  try {
+    if (window.__windcrosHooked) return true;
+    window.__windcrosHooked = true;
+    window.__windcrosStorageEvents = [];
+    function wrap(store, label) {
+      try {
+        var orig = store.setItem;
+        store.setItem = function (k, v) {
+          try { window.__windcrosStorageEvents.push({op: 'setItem', store: label, key: String(k), value: String(v)}); } catch (e) {}
+          return orig.call(store, k, v);
+        };
+      } catch (e) {}
+    }
+    wrap(window.localStorage, 'local storage');
+    try { wrap(window.sessionStorage, 'session storage'); } catch (e) {}
+    return true;
+  } catch (e) { return false; }
+})()
+"""
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and not self._window.isMaximized():
-            self._drag_pos = event.globalPosition().toPoint() - self._window.frameGeometry().topLeft()
-            event.accept()
-
-    def mouseMoveEvent(self, event):
-        if self._drag_pos is not None and not self._window.isMaximized():
-            self._window.move(event.globalPosition().toPoint() - self._drag_pos)
-            event.accept()
-
-    def mouseReleaseEvent(self, event):
-        self._drag_pos = None
-
-    def mouseDoubleClickEvent(self, event):
-        self._window.toggle_maximized()
-
-
-class ResizeGrip(QWidget):
-    def __init__(self, edges, parent=None):
-        super().__init__(parent)
-        self._edges = edges
-        self.on_press = None  # callable(edges, event), set by MainWindow
-
-    def mousePressEvent(self, event):
-        if self.on_press is not None:
-            self.on_press(self._edges, event)
-        else:
-            super().mousePressEvent(event)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
-        self.setStyleSheet("background: transparent;")
-        self.setCursor(Qt.CursorShape.SizeFDiag if edges in (Qt.Edge.LeftEdge | Qt.Edge.TopEdge, Qt.Edge.RightEdge | Qt.Edge.BottomEdge)
-                       else Qt.CursorShape.SizeBDiag if edges in (Qt.Edge.RightEdge | Qt.Edge.TopEdge, Qt.Edge.LeftEdge | Qt.Edge.BottomEdge)
-                       else Qt.CursorShape.SizeHorCursor if edges in (Qt.Edge.LeftEdge, Qt.Edge.RightEdge)
-                       else Qt.CursorShape.SizeVerCursor)
+STORAGE_POLL_SCRIPT = """
+(function () {
+  var e = window.__windcrosStorageEvents || [];
+  window.__windcrosStorageEvents = [];
+  return e;
+})()
+"""
 
 
 class MainWindow(QMainWindow):
@@ -76,7 +71,13 @@ class MainWindow(QMainWindow):
         self.profile = services.profile
         self.downloads = services.download_manager
         self.bridge = services.make_bridge(self)
+        self.downloads.ask_callback = self._ask_download_location
+        self._storage_events: list[dict] = []
+        self._storage_last_origin = ""
+        self._hooked_tab_ids: set[int] = set()
+        self._storage_last_shown: dict[str, float] = {} 
         self._resolved_theme = services.resolved_theme()
+        self._tracked_icon_buttons: list[tuple] = []
         self._updating_address = False
         self._showing_error: set[int] = set()
         self._session_timer = QTimer(self)
@@ -85,9 +86,18 @@ class MainWindow(QMainWindow):
         self._download_reload_timer = QTimer(self)
         self._download_reload_timer.setSingleShot(True)
         self._download_reload_timer.timeout.connect(self._maybe_reload_downloads_page)
+        self._storage_timer = QTimer(self)
+        self._storage_timer.setInterval(10000)  # gentle: see _poll_storage_events guards
+        self._storage_timer.timeout.connect(self._poll_storage_events)
+        self._discord_timer = QTimer(self)
+        self._discord_timer.setSingleShot(True)
+        self._discord_timer.setInterval(700)
+        self._discord_timer.timeout.connect(self._do_discord_update)
+        self._storage_timer.start()
 
         self.setWindowTitle("Windcros")
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
+        # Native OS frame: rounded corners, real min/max/close, Snap Layouts.
+        self.setWindowFlags(Qt.WindowType.Window)
         self.resize(1280, 800)
         self.setMinimumSize(720, 480)
         logo = assets_dir() / "icon-256.png"
@@ -115,9 +125,16 @@ class MainWindow(QMainWindow):
                 self.add_tab(url, activate=False)
             self.switch_tab(min(active, self.tab_count() - 1))
         else:
-            self.add_tab(self.settings.get("homepage") or "windcros://newtab", activate=True)
+            if self.settings.get("startup_mode") == "newtab":
+                self.add_tab("windcros://newtab", activate=True)
+            else:
+                self.add_tab(self.settings.get("homepage") or "windcros://newtab", activate=True)
         self.refresh_bookmarks_bar()
         self._restore_geometry()
+        # First-run Discord consent prompt (once a decision is remembered,
+        # it never shows again; Settings can re-show it any time).
+        if not self.settings.get("discord_decided", False):
+            QTimer.singleShot(700, self._maybe_prompt_discord)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -129,20 +146,12 @@ class MainWindow(QMainWindow):
         root.setSpacing(0)
 
         # Title bar ---------------------------------------------------------
-        self._title_bar = TitleBar(self, central)
+        self._title_bar = QWidget(central)
+        self._title_bar.setObjectName("titleBar")
         title_layout = QHBoxLayout(self._title_bar)
-        title_layout.setContentsMargins(12, 4, 8, 0)
+        title_layout.setContentsMargins(6, 1, 8, 1)
         title_layout.setSpacing(6)
-        logo_label = QLabel(self._title_bar)
-        logo_path = assets_dir() / "logo.png"
-        if logo_path.exists():
-            pix = QPixmap(str(logo_path))
-            logo_label.setPixmap(pix.scaled(30, 30, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        title_layout.addWidget(logo_label)
-        app_label = QLabel("Windcros", self._title_bar)
-        app_label.setObjectName("appTitle")
-        title_layout.addWidget(app_label)
-
+        # (No logo/app-title here — the native OS title bar already shows them.)
         self.tab_bar = TabBar(self._title_bar)
         self.tab_bar.tab_selected.connect(lambda i: self.switch_tab(i))
         self.tab_bar.tab_closed.connect(lambda i: self.close_tab(i))
@@ -151,19 +160,15 @@ class MainWindow(QMainWindow):
         self.tab_bar.tabs_reordered.connect(self._reorder_tab)
         title_layout.addWidget(self.tab_bar, 1)
 
-        self._max_btn = self._window_button("maximize", self.toggle_maximized, "Maximize")
-        min_btn = self._window_button("minimize", self.showMinimized, "Minimize")
-        close_btn = self._window_button("close", self.close, "Close", object_name="windowBtnClose")
-        for b in (min_btn, self._max_btn, close_btn):
-            title_layout.addWidget(b)
+        # Window buttons are the OS's own (native title bar) — no fakes.
         root.addWidget(self._title_bar)
 
         # Toolbar -------------------------------------------------------------
         toolbar = QWidget(central)
         toolbar.setObjectName("toolbar")
         tb = QHBoxLayout(toolbar)
-        tb.setContentsMargins(10, 8, 10, 8)
-        tb.setSpacing(4)
+        tb.setContentsMargins(8, 5, 8, 5)
+        tb.setSpacing(2)
         self._back_btn = self._icon_button("back", "Back (Alt+←)", lambda: self._current_tab() and self._current_tab().back())
         self._fwd_btn = self._icon_button("forward", "Forward (Alt+→)", lambda: self._current_tab() and self._current_tab().forward())
         self._reload_btn = self._icon_button("reload", "Reload (Ctrl+R)", self._reload_or_stop)
@@ -189,10 +194,14 @@ class MainWindow(QMainWindow):
         self._completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self._completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
         self._address.setCompleter(self._completer)
-        tb.addWidget(self._address, 1)
+        self._address.setMaximumWidth(780)
+        tb.addStretch(1)
+        tb.addWidget(self._address)
+        tb.addStretch(1)
 
         self._downloads_btn = self._icon_button("download", "Downloads (Ctrl+J)", self._toggle_download_tray)
         self._profile_btn = self._icon_button("globe", "Profile & data", lambda: self.navigate_current("windcros://settings"))
+        self._profile_btn.setObjectName("profileBtn")
         self._menu_btn = self._icon_button("menu", "Menu", self._open_main_menu)
         tb.addWidget(self._downloads_btn)
         tb.addWidget(self._profile_btn)
@@ -216,6 +225,7 @@ class MainWindow(QMainWindow):
         # Overlays (find bar, download tray, toast, link status) --------------
         self._find_bar = self._build_find_bar(central)
         self._download_tray = self._build_download_tray(central)
+        self._storage_toast = self._build_storage_toast(central)
         self._toast_label = QLabel(central)
         self._toast_label.setObjectName("toastLabel")
         self._toast_label.hide()
@@ -227,17 +237,6 @@ class MainWindow(QMainWindow):
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._toast_label.hide)
-
-        self._grips: list[ResizeGrip] = []
-        grip_specs = [
-            Qt.Edge.LeftEdge, Qt.Edge.RightEdge, Qt.Edge.TopEdge, Qt.Edge.BottomEdge,
-            Qt.Edge.LeftEdge | Qt.Edge.TopEdge, Qt.Edge.RightEdge | Qt.Edge.TopEdge,
-            Qt.Edge.LeftEdge | Qt.Edge.BottomEdge, Qt.Edge.RightEdge | Qt.Edge.BottomEdge,
-        ]
-        for edges in grip_specs:
-            grip = ResizeGrip(edges, central)
-            grip.on_press = lambda ed, e: self._start_system_resize(ed, e)
-            self._grips.append(grip)
 
     def _build_find_bar(self, parent) -> QWidget:
         bar = QWidget(parent)
@@ -258,13 +257,15 @@ class MainWindow(QMainWindow):
                                 ("forward", "Next (Enter)", lambda: self._find_step(False))):
             btn = QPushButton(bar)
             btn.setObjectName("iconBtn")
-            btn.setIcon(icons.icon(name, "#cdd6f4", 16))
+            btn.setIcon(icons.icon(name, self.chrome_icon_color(), 16))
+            setattr(self, f"_find_{'prev' if name == 'back' else 'next'}_btn", btn)
             btn.setToolTip(tip)
             btn.clicked.connect(slot)
             layout.addWidget(btn)
         close_btn = QPushButton(bar)
         close_btn.setObjectName("iconBtn")
-        close_btn.setIcon(icons.icon("close", "#cdd6f4", 16))
+        close_btn.setIcon(icons.icon("close", self.chrome_icon_color(), 16))
+        self._find_close_btn = close_btn
         close_btn.setToolTip("Close (Esc)")
         close_btn.clicked.connect(self._close_find)
         layout.addWidget(close_btn)
@@ -292,33 +293,19 @@ class MainWindow(QMainWindow):
         layout.addLayout(self._tray_body)
         return tray
 
-    def _window_button(self, icon_name, slot, tip, object_name="windowBtn"):
-        btn = QPushButton(self._title_bar)
-        btn.setObjectName(object_name)
-        btn.setIcon(icons.icon(icon_name, "#cdd6f4", 16))
-        btn.setToolTip(tip)
-        btn.setFixedSize(42, 28)
-        btn.clicked.connect(slot)
-        return btn
+    def chrome_icon_color(self) -> str:
+        """Icon colour that stays visible on both dark and light chrome."""
+        return "#dbe4ff" if self._resolved_theme == "dark" else "#3b4763"
 
     def _icon_button(self, icon_name, tip, slot):
         btn = QPushButton()
         btn.setObjectName("iconBtn")
-        btn.setIcon(icons.icon(icon_name, "#cdd6f4", 19))
+        btn.setIcon(icons.icon(icon_name, self.chrome_icon_color(), 17))
+        self._tracked_icon_buttons.append((btn, icon_name))
         btn.setToolTip(tip)
-        btn.setFixedSize(36, 36)
+        btn.setFixedSize(32, 32)
         btn.clicked.connect(slot)
         return btn
-
-    def _start_system_resize(self, edges, event) -> None:
-        handle = self.windowHandle()
-        if handle is not None:
-            try:
-                handle.startSystemResize(edges)
-                return
-            except Exception:
-                pass
-        event.ignore()
 
     def eventFilter(self, obj, event) -> bool:
         if obj is self._address:
@@ -339,9 +326,17 @@ class MainWindow(QMainWindow):
     def _apply_stylesheet(self) -> None:
         self._resolved_theme = self.services.resolved_theme()
         self.setStyleSheet(stylesheet(self._resolved_theme))
-        self.tab_bar.set_new_button_icon("#eef1ff")
-        is_max = self.isMaximized()
-        self._max_btn.setIcon(icons.icon("restore" if is_max else "maximize", "#cdd6f4", 16))
+        self.tab_bar.set_new_button_icon(self.chrome_icon_color())
+        for btn, icon_name in self._tracked_icon_buttons:
+            try:
+                btn.setIcon(icons.icon(icon_name, self.chrome_icon_color(), 17))
+            except RuntimeError:
+                pass
+        for attr in ("_find_prev_btn", "_find_next_btn", "_find_close_btn"):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setIcon(icons.icon(attr.replace("_find_", "").replace("_btn", ""),
+                                       self.chrome_icon_color(), 16))
         self._refresh_tab_bar()
         self.refresh_bookmarks_bar()
         self._update_toolbar_state()
@@ -403,6 +398,10 @@ class MainWindow(QMainWindow):
 
         def _intercept_nav(url_str, _tab=tab):
             import time
+            from urllib.parse import urlparse
+            if urlparse(url_str).hostname == "bridge":
+                self._handle_bridge_action(url_str, _tab)
+                return
             last_url, last_ts = _tab._last_internal_load
             if url_str == last_url and time.time() - last_ts < 1.0:
                 return  # our own setHtml() navigation — ignore
@@ -419,6 +418,10 @@ class MainWindow(QMainWindow):
         tab.icon_changed.connect(lambda _tab=tab: self._refresh_tab_bar())
         tab.load_started.connect(self._update_toolbar_state)
         tab.view.loadFinished.connect(lambda ok, _tab=tab: self._on_load_finished(ok, _tab))
+        try:
+            tab.set_zoom(float(self.settings.get("default_zoom", 100)) / 100.0)
+        except (TypeError, ValueError):
+            pass
         self._stack.addWidget(tab)
         tab.load(url)
         self._refresh_tab_bar()
@@ -488,12 +491,12 @@ class MainWindow(QMainWindow):
         menu = QMenu(self)
         menu.addAction("New tab", lambda: self.add_tab("windcros://newtab"))
         if tab is not None:
-            menu.addAction(icons.icon("copy", "#cdd6f4", 16), "Duplicate tab", lambda: self.add_tab(tab.url))
-            menu.addAction(icons.icon("reload", "#cdd6f4", 16), "Reload tab", tab.reload)
+            menu.addAction(icons.icon("copy", self.chrome_icon_color(), 16), "Duplicate tab", lambda: self.add_tab(tab.url))
+            menu.addAction(icons.icon("reload", self.chrome_icon_color(), 16), "Reload tab", tab.reload)
         menu.addSeparator()
         if tab is not None:
-            menu.addAction(icons.icon("bookmark", "#cdd6f4", 16), "Bookmark this tab", self.toggle_bookmark_current)
-        menu.addAction(icons.icon("close", "#cdd6f4", 16), "Close tab", lambda: self.close_tab(index))
+            menu.addAction(icons.icon("bookmark", self.chrome_icon_color(), 16), "Bookmark this tab", self.toggle_bookmark_current)
+        menu.addAction(icons.icon("close", self.chrome_icon_color(), 16), "Close tab", lambda: self.close_tab(index))
         menu.addAction("Close other tabs", self._close_other_tabs)
         menu.exec(pos)
 
@@ -567,7 +570,7 @@ class MainWindow(QMainWindow):
         self._back_btn.setEnabled(has and tab.can_go_back())
         self._fwd_btn.setEnabled(has and tab.can_go_forward())
         loading = has and tab.progress.value() < 100
-        self._reload_btn.setIcon(icons.icon("close" if loading else "reload", "#cdd6f4", 19))
+        self._reload_btn.setIcon(icons.icon("close" if loading else "reload", self.chrome_icon_color(), 17))
         self._reload_btn.setToolTip("Stop loading" if loading else "Reload (Ctrl+R)")
 
     def _show_site_info(self) -> None:
@@ -602,6 +605,7 @@ class MainWindow(QMainWindow):
             self.setWindowTitle(f"{tab.title} — Windcros" if tab.url != "windcros://newtab" else "Windcros")
         self._refresh_tab_bar()
         self._schedule_session_save()
+        self._schedule_discord_update()
 
     def _on_load_finished(self, ok: bool, tab: BrowserTab) -> None:
         if __import__("os").environ.get("WINDCROS_DEBUG"):
@@ -614,6 +618,14 @@ class MainWindow(QMainWindow):
             self._showing_error.discard(id(tab))
             if not was_error_page and tab.url.startswith(("http://", "https://")):
                 self.db.add_history(tab.url, tab.title)
+                if not self.settings.get("storage_notifications", True):
+                    pass
+                else:
+                    self._hooked_tab_ids.add(id(tab))
+                    try:
+                        tab.view.page().runJavaScript(STORAGE_HOOK_SCRIPT, lambda _r: None)
+                    except Exception:
+                        pass  # storage watching must never break page loads
                 self._refresh_completer()
             if tab is self._current_tab():
                 self._sync_address(tab.url)
@@ -623,6 +635,7 @@ class MainWindow(QMainWindow):
                 self._showing_error.add(id(tab))
                 tab.view.setHtml(error_html(url, self._resolved_theme), QUrl(url))
         self._schedule_session_save()
+        self._schedule_discord_update()
 
     def toggle_bookmark_current(self) -> None:
         tab = self._current_tab()
@@ -694,8 +707,72 @@ class MainWindow(QMainWindow):
             self.settings.set("download_dir", path)
             self._toast("Download folder updated")
 
+    # -------------------------------------------------------------- Discord Rich Presence
+    def _schedule_discord_update(self) -> None:
+        timer = getattr(self, "_discord_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _do_discord_update(self) -> None:
+        rpc = getattr(self.services, "discord_rpc", None)
+        if rpc is None:
+            return
+        tab = self._current_tab()
+        if tab is None:
+            rpc.update(None)
+            return
+        rpc.update_for_page(tab.title, tab.url)
+
+    def set_discord_mode(self, mode: str) -> None:
+        if mode in ("current_page", "generic"):
+            self.settings.set("discord_mode", mode)
+            self._schedule_discord_update()
+            self._toast("Discord activity updated")
+
+    def set_discord_state(self, text: str) -> None:
+        self.settings.set("discord_custom_state", (text or "").strip()[:200])
+        self._schedule_discord_update()
+        self._toast("Discord status line saved")
+
+    def prompt_discord(self) -> None:
+        self._maybe_prompt_discord(force=True)
+
+    def _maybe_prompt_discord(self, force: bool = False) -> None:
+        if not force and self.settings.get("discord_decided", False):
+            return
+        if not self.isVisible():
+            return
+        from .dialogs import DiscordPromptDialog
+        dialog = DiscordPromptDialog(self)
+        dialog.exec()
+        if dialog.choice is None:
+            return  # dismissed — decide next launch, keep current setting
+        remember = dialog.remember
+        if dialog.choice == "allow":
+            self.settings.set("discord_rpc_enabled", True)
+            if remember:
+                self.settings.set("discord_decided", True)
+            self._schedule_discord_update()
+            self._toast("Discord Rich Presence on")
+        else:
+            self.settings.set("discord_rpc_enabled", False)
+            if remember:
+                self.settings.set("discord_decided", True)
+            rpc = getattr(self.services, "discord_rpc", None)
+            if rpc is not None:
+                rpc.disconnect()
+            self._toast("Discord Rich Presence off")
+
     def set_bool_setting(self, key: str, value: bool) -> None:
         self.settings.set(key, bool(value))
+        if key.startswith("discord_"):
+            if key == "discord_rpc_enabled" and not value:
+                rpc = getattr(self.services, "discord_rpc", None)
+                if rpc is not None:
+                    rpc.disconnect()
+            else:
+                self._schedule_discord_update()
+            return
         if key == "show_bookmarks_bar":
             self.refresh_bookmarks_bar()
         elif key == "enable_javascript":
@@ -703,6 +780,11 @@ class MainWindow(QMainWindow):
                 from .profile import apply_page_settings
                 apply_page_settings(tab.view.page(), self.settings)
             self._toast("JavaScript setting applied — reload the page")
+        elif key == "block_images":
+            for tab in self._tabs:
+                from .profile import apply_page_settings
+                apply_page_settings(tab.view.page(), self.settings)
+            self._toast("Image setting updated — reload pages to apply")
         elif key in ("disable_gpu", "block_third_party_cookies"):
             self._toast("This setting applies after restart")
 
@@ -725,6 +807,72 @@ class MainWindow(QMainWindow):
         self._refresh_completer()
         self._toast("Browsing data cleared")
 
+    def _handle_bridge_action(self, url_str: str, tab: BrowserTab) -> None:
+        """Dispatch windcros://bridge/<action>?a0=..&a1=.. calls from page JS."""
+        import inspect
+        from urllib.parse import parse_qs, urlparse
+
+        parsed = urlparse(url_str)
+        action = parsed.path.strip("/")
+        raw = parse_qs(parsed.query)
+        values = [raw.get(f"a{i}", [""])[0] for i in range(4) if f"a{i}" in raw]
+        debug = __import__("os").environ.get("WINDCROS_DEBUG")
+        if debug:
+            print("bridge action:", action, values, flush=True)
+        handler = getattr(self.bridge, action, None)
+        if handler is None or action.startswith("_"):
+            if debug:
+                print("bridge: no handler for", action, flush=True)
+            return
+        # pyqtSlot annotations arrive as strings ("int"/"bool") because
+        # internal.py uses `from __future__ import annotations` — accept
+        # both real types and their string names, with an explicit map as
+        # the primary source of truth.
+        int_actions = {"deleteHistory", "deleteBookmark", "pauseDownload", "resumeDownload",
+                       "cancelDownload", "deleteDownload", "openDownload", "openDownloadFolder"}
+        args = []
+        try:
+            params = [pp for pp in inspect.signature(handler).parameters.values()
+                      if pp.name != "self"]
+        except (TypeError, ValueError):
+            params = []
+        for i, param in enumerate(params):
+            v = values[i] if i < len(values) else ""
+            ann = param.annotation
+            if ann is int or ann == "int" or action in int_actions:
+                try:
+                    args.append(int(v))
+                except ValueError:
+                    args.append(0)
+            elif ann is bool or ann == "bool":
+                args.append(str(v).lower() in ("true", "1"))
+            else:
+                args.append(v)
+        def _execute():
+            # Runs after acceptNavigationRequest has returned — executing
+            # handlers (which may reload the tab) re-entrantly inside the
+            # navigation policy callback stalls Chromium's navigation.
+            try:
+                handler(*args)
+            except TypeError:
+                try:
+                    handler(*values)  # last resort: raw strings (pyqtSlot converts)
+                except Exception:
+                    if debug:
+                        import traceback; traceback.print_exc()
+                    return
+            except Exception:
+                if debug:
+                    import traceback; traceback.print_exc()
+                return
+            if action in ("deleteHistory", "clearHistory", "deleteBookmark",
+                          "deleteDownload", "clearDownloads", "chooseWallpaper",
+                          "browseDownloadDir", "clearBrowsingData"):
+                if tab is self._current_tab() and is_internal(tab.url):
+                    tab.reload()
+
+        QTimer.singleShot(0, _execute)
+
     def copy_text(self, text: str) -> None:
         QApplication.clipboard().setText(text)
 
@@ -733,6 +881,129 @@ class MainWindow(QMainWindow):
             self.profile.download(QUrl(url))
         except Exception:
             self.add_tab(url)
+
+    # -------------------------------------------------------------- storage notifications
+    def _ask_download_location(self, filename: str, directory) -> str | None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save file", str(Path(directory) / filename))
+        return path or None
+
+    def set_startup_mode(self, mode: str) -> None:
+        if mode in ("homepage", "newtab"):
+            self.settings.set("startup_mode", mode)
+            self._toast("Startup page updated")
+
+    def set_default_zoom(self, value) -> None:
+        try:
+            pct = max(25, min(300, int(float(value))))
+        except (TypeError, ValueError):
+            return
+        self.settings.set("default_zoom", pct)
+        for tab in self._tabs:
+            tab.set_zoom(pct / 100.0)
+        self._toast(f"Default zoom {pct}%")
+
+    def _build_storage_toast(self, parent) -> QWidget:
+        toast = QWidget(parent)
+        toast.setObjectName("storageToast")
+        toast.hide()
+        layout = QHBoxLayout(toast)
+        layout.setContentsMargins(12, 8, 8, 8)
+        layout.setSpacing(10)
+        self._storage_toast_text = QLabel(toast)
+        layout.addWidget(self._storage_toast_text)
+        details_btn = QPushButton("View details")
+        details_btn.setObjectName("primaryBtn")
+        details_btn.clicked.connect(self._show_storage_details)
+        layout.addWidget(details_btn)
+        close_btn = QPushButton(toast)
+        close_btn.setObjectName("iconBtn")
+        close_btn.setIcon(icons.icon("close", self.chrome_icon_color(), 15))
+        close_btn.setToolTip("Dismiss")
+        close_btn.clicked.connect(toast.hide)
+        layout.addWidget(close_btn)
+        self._storage_hide_timer = QTimer(self)
+        self._storage_hide_timer.setSingleShot(True)
+        self._storage_hide_timer.timeout.connect(toast.hide)
+        return toast
+
+    def _poll_storage_events(self) -> None:
+        if not self.isVisible():
+            return  # don't spend cycles polling a hidden/minimised window
+        if not self.settings.get("storage_notifications", True):
+            return  # notifications off: no JS polling overhead at all
+        live_ids = {id(tab) for tab in self._tabs}
+        self._hooked_tab_ids.intersection_update(live_ids)
+        for tab in self._tabs:
+            if id(tab) in self._hooked_tab_ids and tab.url.startswith(("http://", "https://")):
+                try:
+                    tab.view.page().runJavaScript(
+                        STORAGE_POLL_SCRIPT,
+                        lambda result, _tab=tab: self._on_storage_events(result, _tab))
+                except Exception:
+                    pass  # polling must never freeze/spam the UI
+
+    def _on_storage_events(self, result, tab: BrowserTab) -> None:
+        if not result:
+            return
+        import time as _time
+        origin = domain_of(tab.url) or tab.url
+        latest = None
+        for ev in list(result)[:25]:  # cap work per batch on chatty sites
+            if not isinstance(ev, dict):
+                continue
+            record = {
+                "origin": origin,
+                "store": str(ev.get("store", "local storage")),
+                "key": str(ev.get("key", ""))[:120],
+                "size": len(str(ev.get("value", ""))) * 2,
+                "op": str(ev.get("op", "setItem")),
+                "when": _time.strftime("%H:%M:%S"),
+            }
+            self._storage_events.append(record)
+            latest = record
+        del self._storage_events[:-300]
+        if latest is not None:
+            self._storage_last_origin = origin
+            if self.settings.get("storage_notifications", True):
+                import time as _time2
+                now = _time2.time()
+                if now - self._storage_last_shown.get(origin, 0) >= 30:
+                    self._storage_last_shown[origin] = now
+                    self._show_storage_notification(latest)
+
+    def _show_storage_notification(self, record: dict) -> None:
+        text = (f"{record['origin']} saved {human_bytes(record['size'])} to {record['store']}"
+                f" — \u201c{record['key']}\u201d")
+        self._storage_toast_text.setText(text)
+        self._storage_toast_text.setMaximumWidth(max(200, int(self.width() * 0.45)))
+        self._storage_toast.adjustSize()
+        self._storage_toast.show()
+        self._storage_toast.raise_()
+        self._place_overlays()
+        self._storage_hide_timer.start(7000)
+
+    def _show_storage_details(self) -> None:
+        from .dialogs import StorageDetailsDialog
+        origin = self._storage_last_origin
+        events = [e for e in self._storage_events if e["origin"] == origin]
+
+        def _clear():
+            for tab in self._tabs:
+                if domain_of(tab.url) == origin:
+                    tab.view.page().runJavaScript(
+                        "try{localStorage.clear();}catch(e){} try{sessionStorage.clear();}catch(e){}",
+                        lambda _r: None)
+                    break
+            self._storage_events = [e for e in self._storage_events if e["origin"] != origin]
+            self._storage_toast.hide()
+
+        dialog = StorageDetailsDialog(
+            self, events, origin or "this site",
+            self.settings.get("storage_notifications", True),
+            _clear,
+            lambda checked: self.set_bool_setting("storage_notifications", bool(checked)))
+        dialog.exec()
 
     # -------------------------------------------------------------- find
     def open_find(self) -> None:
@@ -776,7 +1047,7 @@ class MainWindow(QMainWindow):
 
     def _on_downloads_changed(self) -> None:
         count = self.downloads.active_count()
-        self._downloads_btn.setIcon(icons.icon("download", "#1fb6ff" if count else "#cdd6f4", 19))
+        self._downloads_btn.setIcon(icons.icon("download", "#1fb6ff" if count else self.chrome_icon_color(), 17))
         self._downloads_btn.setToolTip(f"Downloads ({count} active)" if count else "Downloads (Ctrl+J)")
         if self._download_tray.isVisible():
             self._rebuild_download_tray()
@@ -840,7 +1111,7 @@ class MainWindow(QMainWindow):
         from PyQt6.QtWidgets import QMenu
         menu = QMenu(self)
         def add(icon_name, text, slot, shortcut=""):
-            a = QAction(icons.icon(icon_name, "#cdd6f4", 16), text, menu)
+            a = QAction(icons.icon(icon_name, self.chrome_icon_color(), 16), text, menu)
             if shortcut:
                 a.setShortcut(shortcut)
             a.triggered.connect(slot)
@@ -859,9 +1130,9 @@ class MainWindow(QMainWindow):
         add("zoom-in", "Zoom out", lambda: self._zoom_by(1 / 1.1), "Ctrl+-")
         add("monitor", "Reset zoom", lambda: self._set_zoom(1.0), "Ctrl+0")
         menu.addSeparator()
-        theme_menu = menu.addMenu(icons.icon("sun", "#cdd6f4", 16), "Theme")
+        theme_menu = menu.addMenu(icons.icon("sun", self.chrome_icon_color(), 16), "Theme")
         for mode, icon_name in (("dark", "moon"), ("light", "sun"), ("system", "monitor")):
-            a = QAction(icons.icon(icon_name, "#cdd6f4", 16), mode.title(), theme_menu)
+            a = QAction(icons.icon(icon_name, self.chrome_icon_color(), 16), mode.title(), theme_menu)
             a.triggered.connect(lambda _c=False, m=mode: self.apply_theme_mode(m))
             theme_menu.addAction(a)
         add("settings", "Settings", lambda: self.navigate_current("windcros://settings"), "Ctrl+,")
@@ -989,9 +1260,21 @@ class MainWindow(QMainWindow):
         self._toast_label.move((self.width() - self._toast_label.width()) // 2,
                                self.height() - self._toast_label.height() - 64)
         self._toast_label.raise_()
+        if getattr(self, "_storage_toast", None) is not None and self._storage_toast.isVisible():
+            self._storage_toast.adjustSize()
+            sx = max(8, (self.width() - self._storage_toast.width()) // 2)
+            sy = self.height() - self._storage_toast.height() - (68 + self._link_label.height() + 8 if self._link_label.text() else 12)
+            self._storage_toast.move(sx, sy)
+            self._storage_toast.raise_()
         if self._link_label.text():
             self._link_label.show()
-            self._link_label.move(12, self.height() - self._link_label.height() - 12)
+            self._link_label.setMaximumWidth(max(160, int(self.width() * 0.46)))
+            self._link_label.adjustSize()
+            # Bottom-centre: clear of the Quick Access panel (left) and the
+            # secure badge (right) on the new-tab page.
+            x = max(8, (self.width() - self._link_label.width()) // 2)
+            y = self.height() - self._link_label.height() - 68  # clear of the bottom action pill
+            self._link_label.move(x, y)
             self._link_label.raise_()
         else:
             self._link_label.hide()
@@ -1017,31 +1300,10 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._place_overlays()
-        self._place_grips()
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._place_grips()
         self._place_overlays()
-
-    def _place_grips(self) -> None:
-        if getattr(self, "_grips", None) is None:
-            return
-        w, h, t = self.width(), self.height(), 8
-        rects = {
-            Qt.Edge.LeftEdge: (0, t, t, h - 2 * t),
-            Qt.Edge.RightEdge: (w - t, t, t, h - 2 * t),
-            Qt.Edge.TopEdge: (t, 0, w - 2 * t, t),
-            Qt.Edge.BottomEdge: (t, h - t, w - 2 * t, t),
-            Qt.Edge.LeftEdge | Qt.Edge.TopEdge: (0, 0, t, t),
-            Qt.Edge.RightEdge | Qt.Edge.TopEdge: (w - t, 0, t, t),
-            Qt.Edge.LeftEdge | Qt.Edge.BottomEdge: (0, h - t, t, t),
-            Qt.Edge.RightEdge | Qt.Edge.BottomEdge: (w - t, h - t, t, t),
-        }
-        for grip in self._grips:
-            x, y, gw, gh = rects.get(grip._edges, (0, 0, t, t))
-            grip.setGeometry(x, y, gw, gh)
-            grip.raise_()
 
     def closeEvent(self, event):
         self._save_session()

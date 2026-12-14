@@ -4,7 +4,7 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox,
-                             QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+                             QHBoxLayout, QLabel, QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from . import __version__, icons
 from .paths import assets_dir
@@ -133,3 +133,95 @@ def certificate_dialog(parent, host: str, error_text: str) -> bool:
     box.button(QMessageBox.StandardButton.Yes).setText("Continue anyway")
     box.button(QMessageBox.StandardButton.No).setText("Go back")
     return box.exec() == QMessageBox.StandardButton.Yes
+
+
+class StorageDetailsDialog(QDialog):
+    """Shows captured site-storage writes; can clear the site's storage."""
+
+    def __init__(self, parent, events, origin, notifications_enabled, on_clear, on_toggle):
+        super().__init__(parent)
+        self.setWindowTitle("Site storage details")
+        self.resize(560, 380)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 18, 22, 18)
+        layout.setSpacing(10)
+        title = QLabel(f"Storage activity — {origin}")
+        title.setStyleSheet("font-size:16px;font-weight:700;")
+        layout.addWidget(title)
+        layout.addWidget(QLabel("Writes detected on this site in Windcros (local/session storage)."))
+        self._list = QListWidget()
+        if events:
+            for ev in events:
+                self._list.addItem(
+                    f"{ev.get('when','')}  {ev.get('op','setItem')}  {ev.get('store','localStorage')}  "
+                    f"“{ev.get('key','')}”  ({ev.get('size', 0)} bytes)")
+        else:
+            self._list.addItem("No storage writes detected yet.")
+        layout.addWidget(self._list)
+        self._toggle = QCheckBox("Show storage notifications")
+        self._toggle.setChecked(bool(notifications_enabled))
+        self._toggle.toggled.connect(on_toggle)
+        layout.addWidget(self._toggle)
+        buttons = QHBoxLayout()
+        clear_btn = QPushButton("Clear local storage for this site")
+        clear_btn.setObjectName("dangerBtn")
+        def _clear():
+            on_clear()
+            clear_btn.setText("Cleared")
+            clear_btn.setEnabled(False)
+            self._list.clear()
+            self._list.addItem("Local storage cleared for this site.")
+        clear_btn.clicked.connect(_clear)
+        buttons.addWidget(clear_btn)
+        buttons.addStretch()
+        close_btn = QPushButton("Close")
+        close_btn.setObjectName("primaryBtn")
+        close_btn.clicked.connect(self.accept)
+        buttons.addWidget(close_btn)
+        layout.addLayout(buttons)
+
+
+class DiscordPromptDialog(QDialog):
+    """Startup consent prompt for Discord Rich Presence."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.choice = None  # "allow" | "deny" | None (dismissed)
+        self.setWindowTitle("Discord Rich Presence")
+        self.setMinimumWidth(440)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setSpacing(12)
+        row = QHBoxLayout()
+        row.addWidget(_logo_label(48))
+        head = QLabel("Allow Discord Rich Presence?")
+        head.setStyleSheet("font-size:19px;font-weight:700;")
+        row.addWidget(head)
+        layout.addLayout(row)
+        layout.addWidget(QLabel(
+            "Windcros can show what you're browsing in your Discord status "
+            "(page title, and the site domain only if you allow it in Settings).\n\n"
+            "Application ID: 1581973596123697154. "
+            "Nothing is shared unless you click Allow, and you can turn it "
+            "off any time in Settings → Discord Rich Presence."))
+        self._remember = QCheckBox("Remember my decision")
+        self._remember.setChecked(True)
+        layout.addWidget(self._remember)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        deny_btn = QPushButton("Deny")
+        deny_btn.clicked.connect(lambda: self._choose("deny"))
+        buttons.addWidget(deny_btn)
+        allow_btn = QPushButton("Allow")
+        allow_btn.setObjectName("primaryBtn")
+        allow_btn.clicked.connect(lambda: self._choose("allow"))
+        buttons.addWidget(allow_btn)
+        layout.addLayout(buttons)
+
+    @property
+    def remember(self) -> bool:
+        return self._remember.isChecked()
+
+    def _choose(self, choice: str) -> None:
+        self.choice = choice
+        self.accept()

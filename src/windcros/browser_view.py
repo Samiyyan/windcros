@@ -22,6 +22,8 @@ class BrowserPage(QWebEnginePage):
         # intercept main-frame navigations to them so Chromium never has
         # to pull the document through the scheme handler.
         if url.scheme() == "windcros":
+            if __import__("os").environ.get("WINDCROS_DEBUG"):
+                print("acceptNavigationRequest:", url.toString(), flush=True)
             callback = getattr(self, "navigation_interceptor", None)
             if callback is not None:
                 callback(url.toString())
@@ -77,7 +79,8 @@ class BrowserView(QWebEngineView):
         owner = self._owner
 
         def act(icon_name, text, slot, enabled=True):
-            a = QAction(icons.icon(icon_name, "#cdd6f4", 16), text, menu)
+            color = getattr(owner, "chrome_icon_color", lambda: "#dbe4ff")() if owner is not None else "#dbe4ff"
+            a = QAction(icons.icon(icon_name, color, 16), text, menu)
             a.setEnabled(enabled)
             a.triggered.connect(slot)
             menu.addAction(a)
@@ -103,7 +106,8 @@ class BrowserView(QWebEngineView):
             act("download", "Save page as…", self.save_page)
         menu.addSeparator()
         act("info", "View page source", self.view_source)
-        settings_action = QAction(icons.icon("settings", "#cdd6f4", 16), "Inspect element", menu)
+        icon_color = getattr(owner, "chrome_icon_color", lambda: "#dbe4ff")() if owner is not None else "#dbe4ff"
+        settings_action = QAction(icons.icon("settings", icon_color, 16), "Inspect element", menu)
         settings_action.triggered.connect(lambda: self.triggerPageAction(QWebEnginePage.WebAction.InspectElement))
         menu.addAction(settings_action)
         menu.exec(event.globalPos())

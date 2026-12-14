@@ -30,13 +30,26 @@ DEFAULTS: dict = {
     "homepage": "windcros://newtab",
     "download_dir": "",
     "restore_session": True,
-    "wallpaper": "sunset",  # sunset|ocean|forest|aurora|gradient
+    "wallpaper": "vector",  # vector (follows theme) | gradient | sunset|ocean|forest|aurora
     "custom_wallpaper": "",
+    "_wallpaper_vector_migrated": False,
     "show_bookmarks_bar": False,
     "disable_gpu": False,
     "block_third_party_cookies": False,
     "enable_javascript": True,
     "hardware_acceleration": True,
+    "startup_mode": "homepage",  # homepage | newtab (ignored when restoring a session)
+    "default_zoom": 100,
+    "ask_download_location": False,
+    "block_images": False,
+    "storage_notifications": True,
+    "discord_rpc_enabled": False,
+    "discord_decided": False,
+    "discord_show_title": True,
+    "discord_show_domain": False,
+    "discord_show_elapsed": True,
+    "discord_mode": "current_page",  # current_page | generic
+    "discord_custom_state": "",
     "shortcuts": deepcopy(DEFAULT_SHORTCUTS),
     "session": {"tabs": [], "active": 0},
 }
@@ -64,6 +77,12 @@ class Settings:
                         merged = deepcopy(DEFAULTS)
                         merged.update(stored)
                         self._data = merged
+                        # One-time migration: installs from before the Vector
+                        # default keep showing it instead of the old photo.
+                        if not self._data.get("_wallpaper_vector_migrated"):
+                            if self._data.get("wallpaper") in ("sunset", "gradient"):
+                                self._data["wallpaper"] = "vector"
+                            self._data["_wallpaper_vector_migrated"] = True
                 except (OSError, ValueError):
                     pass  # corrupt settings fall back to defaults, never crash
 
