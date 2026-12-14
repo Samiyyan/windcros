@@ -142,6 +142,18 @@ class Bridge(QObject):
         self._c.prompt_discord()
 
     @pyqtSlot()
+    def checkForUpdates(self) -> None:
+        self._c.check_for_updates(manual=True)
+
+    @pyqtSlot(str)
+    def setUpdateRepo(self, repo: str) -> None:
+        self._c.set_update_repo(repo)
+
+    @pyqtSlot(str)
+    def setUpdateChannel(self, channel: str) -> None:
+        self._c.set_update_channel(channel)
+
+    @pyqtSlot()
     def clearBrowsingData(self) -> None:
         self._c.clear_browsing_data_full()
 
@@ -208,7 +220,8 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
                      "ask_download_location", "block_images", "storage_notifications",
                      "startup_mode", "default_zoom",
                      "discord_rpc_enabled", "discord_show_title", "discord_show_domain",
-                     "discord_show_elapsed", "discord_mode", "discord_custom_state")}
+                     "discord_show_elapsed", "discord_mode", "discord_custom_state",
+                     "update_repo", "update_channel", "auto_check_updates")}
             from . import __version__
             data["_version"] = __version__
             data["_path"] = str(self._settings.path)

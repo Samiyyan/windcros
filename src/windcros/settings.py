@@ -44,6 +44,11 @@ DEFAULTS: dict = {
     "block_images": False,
     "storage_notifications": True,
     "discord_rpc_enabled": False,
+    "update_repo": "Samiyyan/windcros",
+    "auto_check_updates": True,
+    "update_channel": "stable",  # stable | all (incl. pre-releases)
+    "last_seen_release_tag": "",
+    "dismissed_release_tag": "",
     "discord_decided": False,
     "discord_show_title": True,
     "discord_show_domain": False,

@@ -390,6 +390,14 @@ unless you enable it and Discord is running.</p>
 <label>Default zoom for new tabs
 <select onchange="bridge().setDefaultZoom(this.value)">{''.join(f'<option value="{z}" {"selected" if str(settings.get("default_zoom",100))==str(z) else ""}>{z}%</option>' for z in (50,67,75,80,90,100,110,125,150,175,200))}</select></label>
 <p class="sub" style="margin-top:10px">Applied to the current tab immediately, and to every new tab.</p></div>
+<div class="card"><h2>Updates</h2>
+<p class="sub">Windcros checks GitHub Releases for newer builds and shows a small popup when one is available. Downloads are verified against the release SHA-256 checksum before installing.</p>
+<label class="check"><input type="checkbox" {chk('auto_check_updates')} onchange="bridge().setBool('auto_check_updates', this.checked)"> Check for updates automatically on startup</label>
+<label>Repository <input id="updateRepo" value="{_e(settings.get('update_repo','Samiyyan/windcros'))}" style="width:260px"> <button class="btn" onclick="bridge().setUpdateRepo(document.getElementById('updateRepo').value)">Save</button></label><br><br>
+<label>Channel <select onchange="bridge().setUpdateChannel(this.value)">
+<option value="stable" {'selected' if settings.get('update_channel','stable')=='stable' else ''}>Stable releases</option>
+<option value="all" {'selected' if settings.get('update_channel')=='all' else ''}>All releases (incl. pre-releases)</option></select></label>
+<button class="btn" onclick="bridge().checkForUpdates()" style="margin-left:12px">Check now</button></div>
 <div class="card"><h2>Browsing data</h2>
 <p class="sub">Remove history and download records stored by Windcros.</p>
 <button class="btn danger" onclick="if(confirm('Clear history and download list?'))bridge().clearBrowsingData()">Clear browsing data</button></div>

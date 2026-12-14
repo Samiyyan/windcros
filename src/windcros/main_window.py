@@ -15,7 +15,8 @@ from PyQt6.QtWidgets import (QApplication, QCompleter, QFileDialog, QHBoxLayout,
                              QLineEdit, QMainWindow, QMessageBox, QPushButton, QStackedWidget,
                              QVBoxLayout, QWidget)
 
-from . import __version__, icons
+from . import __version__, icons, updater
+from .update_checker import UpdateChecker
 from .dialogs import AboutDialog, ClearDataDialog, ShortcutsDialog, certificate_dialog, confirm
 from .pages import error_html
 from .paths import assets_dir
@@ -93,6 +94,15 @@ class MainWindow(QMainWindow):
         self._discord_timer.setSingleShot(True)
         self._discord_timer.setInterval(700)
         self._discord_timer.timeout.connect(self._do_discord_update)
+        self._updater = UpdateChecker(self)
+        self._updater.update_available.connect(self._on_update_available)
+        self._updater.check_failed.connect(self._on_update_check_failed)
+        self._updater.download_progress.connect(self._on_update_progress)
+        self._updater.download_finished.connect(self._on_update_downloaded)
+        self._updater.download_failed.connect(self._on_update_download_failed)
+        self._pending_release: dict | None = None
+        self._update_dialog = None
+        self._manual_update_check = False
         self._storage_timer.start()
 
         self.setWindowTitle("Windcros")
@@ -135,6 +145,8 @@ class MainWindow(QMainWindow):
         # it never shows again; Settings can re-show it any time).
         if not self.settings.get("discord_decided", False):
             QTimer.singleShot(700, self._maybe_prompt_discord)
+        if self.settings.get("auto_check_updates", True) and (self.settings.get("update_repo") or "").strip():
+            QTimer.singleShot(3000, lambda: self.check_for_updates(manual=False))
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -195,8 +207,9 @@ class MainWindow(QMainWindow):
         self._completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
         self._address.setCompleter(self._completer)
         self._address.setMaximumWidth(780)
+        self._address.setMinimumWidth(280)
         tb.addStretch(1)
-        tb.addWidget(self._address)
+        tb.addWidget(self._address, 3)
         tb.addStretch(1)
 
         self._downloads_btn = self._icon_button("download", "Downloads (Ctrl+J)", self._toggle_download_tray)
@@ -226,6 +239,7 @@ class MainWindow(QMainWindow):
         self._find_bar = self._build_find_bar(central)
         self._download_tray = self._build_download_tray(central)
         self._storage_toast = self._build_storage_toast(central)
+        self._update_toast = self._build_update_toast(central)
         self._toast_label = QLabel(central)
         self._toast_label.setObjectName("toastLabel")
         self._toast_label.hide()
@@ -765,6 +779,9 @@ class MainWindow(QMainWindow):
 
     def set_bool_setting(self, key: str, value: bool) -> None:
         self.settings.set(key, bool(value))
+        if key == "auto_check_updates" and value:
+            QTimer.singleShot(600, lambda: self.check_for_updates(manual=False))
+            return
         if key.startswith("discord_"):
             if key == "discord_rpc_enabled" and not value:
                 rpc = getattr(self.services, "discord_rpc", None)
@@ -881,6 +898,208 @@ class MainWindow(QMainWindow):
             self.profile.download(QUrl(url))
         except Exception:
             self.add_tab(url)
+
+    # -------------------------------------------------------------- updates
+    def check_for_updates(self, manual: bool = False) -> None:
+        self._manual_update_check = manual
+        repo = (self.settings.get("update_repo") or updater.DEFAULT_REPO).strip()
+        include_pre = self.settings.get("update_channel") == "all"
+        self._updater.check(repo, include_pre)
+        if manual:
+            self._toast("Checking for updates…")
+
+    def set_update_repo(self, repo: str) -> None:
+        repo = (repo or "").strip()
+        if "/" in repo:
+            self.settings.set("update_repo", repo)
+            self._toast("Update repository saved")
+
+    def set_update_channel(self, channel: str) -> None:
+        if channel in ("stable", "all"):
+            self.settings.set("update_channel", channel)
+            self._toast("Update channel saved")
+
+    def _on_update_check_failed(self, message: str) -> None:
+        if self._manual_update_check:
+            self._toast(f"Update check failed: {message}")
+        self._manual_update_check = False
+
+    def _on_update_available(self, release: dict) -> None:
+        manual = self._manual_update_check
+        self._manual_update_check = False
+        tag = release.get("tag", "")
+        parsed = updater.parse_release_tag(tag)
+        newer_version = parsed["version"] > updater.version_tuple(__version__)
+        available = updater.is_update_available(
+            tag, __version__,
+            self.settings.get("last_seen_release_tag", ""),
+            self.settings.get("dismissed_release_tag", ""))
+        if not (newer_version or available):
+            if manual:
+                self._toast(f"You're up to date ({__version__})")
+            return
+        self._pending_release = release
+        self.settings.set("last_seen_release_tag", tag)
+        if manual and newer_version:
+            self._open_update_dialog()
+        else:
+            self._show_update_toast(release)
+
+    def _build_update_toast(self, parent) -> QWidget:
+        toast = QWidget(parent)
+        toast.setObjectName("storageToast")
+        toast.hide()
+        layout = QHBoxLayout(toast)
+        layout.setContentsMargins(12, 8, 8, 8)
+        layout.setSpacing(10)
+        self._update_toast_text = QLabel(toast)
+        layout.addWidget(self._update_toast_text)
+        update_btn = QPushButton("Update")
+        update_btn.setObjectName("primaryBtn")
+        update_btn.clicked.connect(self._open_update_dialog)
+        layout.addWidget(update_btn)
+        later_btn = QPushButton("Later")
+        later_btn.clicked.connect(self._dismiss_update_toast)
+        layout.addWidget(later_btn)
+        return toast
+
+    def _show_update_toast(self, release: dict) -> None:
+        self._update_toast_text.setText(f"Windcros {release.get('tag', '')} is available")
+        self._update_toast.adjustSize()
+        self._update_toast.show()
+        self._update_toast.raise_()
+        self._place_overlays()
+
+    def _dismiss_update_toast(self) -> None:
+        if self._pending_release is not None:
+            self.settings.set("dismissed_release_tag", self._pending_release.get("tag", ""))
+        self._update_toast.hide()
+
+    def _open_update_dialog(self) -> None:
+        from .dialogs import UpdateDialog
+        if self._pending_release is None:
+            self.check_for_updates(manual=True)
+            return
+        self._update_toast.hide()
+        if self._update_dialog is not None and self._update_dialog.isVisible():
+            self._update_dialog.raise_()
+            self._update_dialog.activateWindow()
+            return
+        self._update_dialog = UpdateDialog(
+            self, self._pending_release,
+            on_download=self._start_update_download,
+            on_cancel=self._updater.cancel_download)
+        self._update_dialog.show()
+
+    def _start_update_download(self) -> None:
+        import os
+        import sys
+        import tempfile
+        if self._pending_release is None:
+            return
+        platform = "windows" if sys.platform == "win32" else "macos" if sys.platform == "darwin" else "linux"
+        asset = updater.select_asset(self._pending_release.get("assets", []), platform,
+                                     is_appimage=bool(os.environ.get("APPIMAGE")))
+        if asset is None:
+            if self._update_dialog is not None:
+                self._update_dialog.set_failed("No download for this platform in the release.")
+            return
+        dest_dir = Path(tempfile.gettempdir()) / "windcros-update"
+        self._updater.download(asset, dest_dir)
+
+    def _on_update_progress(self, pct: int) -> None:
+        if self._update_dialog is not None:
+            self._update_dialog.set_progress(pct)
+
+    def _on_update_download_failed(self, message: str) -> None:
+        if self._update_dialog is not None:
+            self._update_dialog.set_failed(message)
+
+    def _on_update_downloaded(self, path: str, asset_name: str) -> None:
+        if self._update_dialog is not None:
+            self._update_dialog.set_progress(100)
+            self._update_dialog.set_status("Download verified — installing…")
+        self._install_update(Path(path), asset_name)
+
+    def _install_update(self, path: Path, asset_name: str) -> None:
+        import os
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        def _fail(msg):
+            if self._update_dialog is not None:
+                self._update_dialog.set_failed(msg)
+
+        try:
+            if sys.platform == "win32" and asset_name.endswith(".exe"):
+                subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
+                QApplication.quit()
+                return
+            if sys.platform.startswith("linux") and asset_name.endswith(".AppImage"):
+                from .downloads import open_path
+                appimage = os.environ.get("APPIMAGE", "")
+                if appimage and Path(appimage).exists():
+                    staged = Path(appimage).with_name(Path(appimage).name + ".new")
+                    shutil.copyfile(path, staged)
+                    staged.chmod(0o755)
+                    os.replace(staged, appimage)
+                    subprocess.Popen([appimage, *sys.argv[1:]])
+                    QApplication.quit()
+                    return
+                open_path(path)
+                _fail("Downloaded the new AppImage — run it to finish updating.")
+                return
+            if sys.platform.startswith("linux") and asset_name.endswith(".tar.gz"):
+                import tarfile
+                from .downloads import open_path
+                dest = Path(tempfile.gettempdir()) / "windcros-update-extracted"
+                shutil.rmtree(dest, ignore_errors=True)
+                dest.mkdir(parents=True, exist_ok=True)
+                with tarfile.open(path) as archive:
+                    archive.extractall(dest, filter="data")
+                open_path(dest / "Windcros")
+                _fail("Extracted the new build — run Windcros/Windcros from that folder.")
+                return
+            if sys.platform == "darwin" and asset_name.endswith(".zip"):
+                import zipfile
+                from .downloads import open_path
+                dest = Path(tempfile.gettempdir()) / "windcros-update-extracted"
+                shutil.rmtree(dest, ignore_errors=True)
+                dest.mkdir(parents=True, exist_ok=True)
+                with zipfile.ZipFile(path) as archive:
+                    archive.extractall(dest)
+                apps = list(dest.rglob("*.app"))
+                if not apps:
+                    _fail("Could not find Windcros.app in the download.")
+                    return
+                new_app = apps[0]
+                exe = Path(sys.executable).resolve()
+                bundle = exe.parents[2] if len(exe.parents) > 2 else None
+                if bundle is not None and bundle.suffix == ".app" and bundle.resolve() != new_app.resolve():
+                    backup = Path(tempfile.gettempdir()) / "Windcros-backup.app"
+                    shutil.rmtree(backup, ignore_errors=True)
+                    shutil.move(str(bundle), str(bundle))
+                    try:
+                        shutil.copytree(new_app, bundle)
+                    except Exception:
+                        shutil.rmtree(bundle, ignore_errors=True)
+                        shutil.move(str(backup), str(bundle))
+                        raise
+                    subprocess.Popen(["open", str(bundle)])
+                    QApplication.quit()
+                    return
+                open_path(new_app.parent)
+                _fail("Downloaded the new app — open it to finish updating.")
+                return
+            if sys.platform == "darwin" and asset_name.endswith(".dmg"):
+                subprocess.Popen(["open", str(path)])
+                _fail("Opened the DMG — drag Windcros.app to Applications to finish.")
+                return
+            _fail(f"Downloaded {asset_name} — install it manually to finish.")
+        except Exception as exc:
+            _fail(str(exc))
 
     # -------------------------------------------------------------- storage notifications
     def _ask_download_location(self, filename: str, directory) -> str | None:
@@ -1260,6 +1479,12 @@ class MainWindow(QMainWindow):
         self._toast_label.move((self.width() - self._toast_label.width()) // 2,
                                self.height() - self._toast_label.height() - 64)
         self._toast_label.raise_()
+        if getattr(self, "_update_toast", None) is not None and self._update_toast.isVisible():
+            self._update_toast.adjustSize()
+            ux = max(8, (self.width() - self._update_toast.width()) // 2)
+            uy = self.height() - self._update_toast.height() - (68 + self._link_label.height() + 8 if self._link_label.text() else 68)
+            self._update_toast.move(ux, uy)
+            self._update_toast.raise_()
         if getattr(self, "_storage_toast", None) is not None and self._storage_toast.isVisible():
             self._storage_toast.adjustSize()
             sx = max(8, (self.width() - self._storage_toast.width()) // 2)

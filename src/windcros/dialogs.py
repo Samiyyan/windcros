@@ -4,7 +4,8 @@ from __future__ import annotations
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QDialog, QDialogButtonBox,
-                             QHBoxLayout, QLabel, QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+                             QHBoxLayout, QLabel, QListWidget, QMessageBox, QProgressBar,
+                             QPushButton, QVBoxLayout, QWidget)
 
 from . import __version__, icons
 from .paths import assets_dir
@@ -225,3 +226,73 @@ class DiscordPromptDialog(QDialog):
     def _choose(self, choice: str) -> None:
         self.choice = choice
         self.accept()
+
+
+class UpdateDialog(QDialog):
+    """Small update window: release notes, download progress, install."""
+
+    def __init__(self, parent, release: dict, on_download, on_cancel):
+        super().__init__(parent)
+        self._on_cancel = on_cancel
+        self.setWindowTitle("Windcros update available")
+        self.setMinimumWidth(460)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 22, 26, 22)
+        layout.setSpacing(12)
+        row = QHBoxLayout()
+        row.addWidget(_logo_label(44))
+        titles = QVBoxLayout()
+        head = QLabel(f"Windcros {release.get('tag', '')} is available")
+        head.setStyleSheet("font-size:18px;font-weight:700;")
+        titles.addWidget(head)
+        titles.addWidget(QLabel(release.get("published_at", "")[:10] or "New release"))
+        row.addLayout(titles)
+        layout.addLayout(row)
+        body = (release.get("body") or "A new Windcros build is ready.")[:1800]
+        notes = QLabel(body)
+        notes.setWordWrap(True)
+        layout.addWidget(notes)
+        self._progress = QProgressBar()
+        self._progress.setRange(0, 100)
+        self._progress.setValue(0)
+        self._progress.setVisible(False)
+        layout.addWidget(self._progress)
+        self._status = QLabel("")
+        self._status.setObjectName("dimLabel")
+        layout.addWidget(self._status)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        self._later_btn = QPushButton("Later")
+        self._later_btn.clicked.connect(self._cancel_and_close)
+        buttons.addWidget(self._later_btn)
+        self._download_btn = QPushButton("Download & install")
+        self._download_btn.setObjectName("primaryBtn")
+        def _download():
+            self._download_btn.setEnabled(False)
+            self._later_btn.setText("Cancel")
+            self._progress.setVisible(True)
+            self._status.setText("Downloading…")
+            on_download()
+        self._download_btn.clicked.connect(_download)
+        buttons.addWidget(self._download_btn)
+        layout.addLayout(buttons)
+
+    def _cancel_and_close(self) -> None:
+        self._on_cancel()
+        self.close()
+
+    def set_progress(self, pct: int) -> None:
+        self._progress.setValue(max(0, min(100, pct)))
+        self._status.setText(f"Downloading… {pct}%" if pct >= 0 else "Downloading…")
+
+    def set_status(self, text: str) -> None:
+        self._status.setText(text)
+
+    def set_failed(self, message: str) -> None:
+        self._status.setText(f"Update failed: {message}")
+        self._download_btn.setEnabled(True)
+        self._later_btn.setText("Close")
+
+    def closeEvent(self, event):
+        self._on_cancel()
+        super().closeEvent(event)
