@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-2022, macos-14]
+        os: [ubuntu-22.04, windows-2022, macos-latest]
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -51,7 +51,7 @@ jobs:
             platform: windows
           - os: ubuntu-22.04
             platform: linux
-          - os: macos-14
+          - os: macos-latest
             platform: macos
     steps:
       - uses: actions/checkout@v4
