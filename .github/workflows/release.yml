@@ -112,7 +112,9 @@ jobs:
           ls -lh dist-artifacts
           ls dist-artifacts/*.exe >/dev/null || { echo "::error::Windows installer missing"; exit 1; }
           ls dist-artifacts/*.AppImage >/dev/null || { echo "::error::Linux AppImage missing"; exit 1; }
+          ls dist-artifacts/*linux-portable.tar.gz >/dev/null || { echo "::error::Linux portable archive missing"; exit 1; }
           ls dist-artifacts/*.dmg >/dev/null || { echo "::error::macOS DMG missing"; exit 1; }
+          ls dist-artifacts/*macos-portable.zip >/dev/null || { echo "::error::macOS portable archive missing"; exit 1; }
       - name: Create and push the unique tag (main-branch builds only)
         if: needs.meta.outputs.is_tag_push != 'true'
         shell: bash
@@ -152,8 +154,8 @@ jobs:
             echo "## Downloads"
             echo
             echo "- **Windows:** \`Windcros-Setup-$VERSION.exe\` (installer)"
-            echo "- **Linux:** \`Windcros-$VERSION-x86_64.AppImage\` (portable, no install)"
-            echo "- **macOS:** \`Windcros-$VERSION.dmg\` (drag Windcros.app to Applications)"
+            echo "- **Linux:** \`Windcros-${VERSION}-x86_64.AppImage\` (AppImage — chmod +x and run) or \`Windcros-$VERSION-linux-portable.tar.gz\` (extract and run ./Windcros/Windcros directly)"
+            echo "- **macOS:** \`Windcros-$VERSION.dmg\` (drag Windcros.app to Applications) or \`Windcros-$VERSION-macos-portable.zip\` (unzip and open Windcros.app directly)"
             echo
             echo "## Commits in this release"
             PREV="$(git tag --sort=-v:refname | grep -v -Fx "$TAG" | grep -v -E '-.*\.' | head -n 1 || true)"

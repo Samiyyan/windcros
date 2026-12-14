@@ -47,4 +47,8 @@ fi
 # FUSE may be unavailable in minimal containers; extract-and-run avoids it.
 ./build/appimagetool --appimage-extract-and-run dist/AppDir "dist-artifacts/Windcros-${VERSION}-${ARCH}.AppImage"
 chmod +x "dist-artifacts/Windcros-${VERSION}-${ARCH}.AppImage"
+
+# Direct-download portable archive: extract and run ./Windcros/Windcros —
+# no chmod/installer step needed (tar preserves the executable bit).
+tar -czf "dist-artifacts/Windcros-${VERSION}-linux-portable.tar.gz" -C dist Windcros
 ls -lh dist-artifacts

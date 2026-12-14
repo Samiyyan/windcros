@@ -34,8 +34,8 @@ Grab the latest build below — every push to `main` produces a release:
 | Platform | File |
 |---|---|
 | Windows | `Windcros-Setup-<version>.exe` (Inno Setup installer) |
-| Linux | `Windcros-<version>-x86_64.AppImage` (portable — `chmod +x` and run) |
-| macOS | `Windcros-<version>.dmg` (open, drag `Windcros.app` to Applications) |
+| Linux | `Windcros-<version>-linux-portable.tar.gz` (**direct**: extract, run `./Windcros/Windcros` — no install/chmod) or `Windcros-<version>-x86_64.AppImage` (`chmod +x` and run) |
+| macOS | `Windcros-<version>-macos-portable.zip` (**direct**: unzip, open `Windcros.app`) or `Windcros-<version>.dmg` (drag `Windcros.app` to Applications) |
 
 > **macOS note:** builds are ad-hoc signed (no paid Apple Developer ID), so Gatekeeper may warn on first launch — right-click the app → Open. **Linux note:** keep the AppImage executable; it bundles its own Qt/Chromium runtime.
 
@@ -64,8 +64,8 @@ python -m pip install -r requirements-dev.txt   # adds: PyInstaller + pytest
 | Platform | Command | Output |
 |---|---|---|
 | Windows | `powershell -ExecutionPolicy Bypass -File build\build_windows.ps1` | `dist-artifacts\Windcros-Setup-<ver>.exe` (needs Inno Setup; falls back to a portable `.zip` locally) |
-| Linux | `bash build/build_linux.sh` | `dist-artifacts/Windcros-<ver>-x86_64.AppImage` |
-| macOS | `bash build/build_macos.sh` | `dist-artifacts/Windcros-<ver>.dmg` |
+| Linux | `bash build/build_linux.sh` | `dist-artifacts/Windcros-<ver>-x86_64.AppImage` + `Windcros-<ver>-linux-portable.tar.gz` |
+| macOS | `bash build/build_macos.sh` | `dist-artifacts/Windcros-<ver>.dmg` + `Windcros-<ver>-macos-portable.zip` |
 
 All builds run `python -m PyInstaller windcros.spec` first — the spec collects PyQt6, QtWebEngine (including `QtWebEngineProcess`, ICU data and locales), QWebChannel, QtSvg and the `assets/` folder (logo + wallpapers).
 

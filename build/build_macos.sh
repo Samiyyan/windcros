@@ -19,4 +19,8 @@ ln -s /Applications dist/dmg-staging/Applications
 
 hdiutil create -volname "Windcros" -srcfolder dist/dmg-staging \
   -ov -format UDZO "dist-artifacts/Windcros-${VERSION}.dmg"
+
+# Direct-download portable archive: unzip and open Windcros.app right away
+# (ditto preserves the app bundle's metadata/resource forks).
+ditto -ck --keepParent dist/Windcros.app "dist-artifacts/Windcros-${VERSION}-macos-portable.zip"
 ls -lh dist-artifacts
