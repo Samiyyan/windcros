@@ -1,10 +1,14 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Windcros logo" width="180">
+</p>
+
 # Windcros
 
-**Explore without boundaries.**
+<p align="center"><strong>Explore without boundaries.</strong></p>
 
 A polished, modern, open-source desktop web browser built with **Python, PyQt6 and Chromium (Qt WebEngine)** — with its own distinctive interface: a custom frameless chrome, a wing logo, a scenic new-tab homepage with shortcuts and Quick Access, and light/dark/system themes.
 
-![Windcros new-tab design](docs/screenshot-newtab.jpg)
+![Windcros browser — real screenshot of the new-tab page](docs/screenshot-newtab.jpg)
 
 ## Features
 
