@@ -5,7 +5,7 @@ import html
 import time
 from urllib.parse import quote
 
-from .url_utils import favicon_url, human_bytes
+from .url_utils import domain_of, favicon_url, human_bytes
 
 WALLPAPERS = ["vector", "gradient", "sunset", "ocean", "forest", "aurora"]
 
@@ -14,7 +14,6 @@ def _e(value) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
-# Inline SVG icons (stroke = currentColor). No emoji anywhere in Windcros pages.
 _SVG_PATHS = {
     "sun": '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5 5l1.4 1.4M17.6 17.6L19 19M19 5l-1.4 1.4M6.4 17.6L5 19"/>',
     "moon": '<path d="M20 13.5A8.5 8.5 0 1 1 10.5 4a6.8 6.8 0 0 0 9.5 9.5z"/>',
@@ -145,8 +144,6 @@ def newtab_html(*, shortcuts, bookmarks, history, theme, wallpaper_name, custom_
     mode = theme_mode or theme
     _now = time.localtime()
     clock_text = time.strftime("%I:%M %p", _now) + "  " + time.strftime("%a, %b", _now) + f" {_now.tm_mday}"
-    # Native GET form when the search template is a simple ?q= endpoint:
-    # pressing Enter then works even if page JavaScript misbehaves.
     if search_action:
         search_form_attrs = f'action="{_e(search_action)}" method="get"'
         search_input = (f'<input id="q" name="{_e(search_field)}" '
@@ -190,7 +187,8 @@ body>*{{position:relative;z-index:1}}
 .logo{{width:clamp(80px,14vh,122px);height:auto;object-fit:contain}}
 h1{{font-size:clamp(32px,7vh,54px);line-height:1.05;margin:10px 0 4px;letter-spacing:-.5px;text-shadow:{text_shadow}}}
 .tagline{{font-size:clamp(14px,2.2vh,18px);color:{fg_dim};margin:0 0 clamp(14px,3vh,26px)}}
-.search{{width:min(620px,94%);display:flex;align-items:center;gap:10px;overflow:hidden;background:{search_bg};
+.search-wrap{{width:min(620px,94%);position:relative}}
+.search{{width:100%;display:flex;align-items:center;gap:10px;overflow:hidden;background:{search_bg};
  border:1px solid {search_border};border-radius:999px;padding:6px 7px 6px 20px;
  box-shadow:{search_shadow}}}
 .search input{{flex:1;min-width:0;border:none;background:transparent;color:{fg};font-size:15px;outline:none}}
@@ -198,6 +196,15 @@ h1{{font-size:clamp(32px,7vh,54px);line-height:1.05;margin:10px 0 4px;letter-spa
 .search button{{width:38px;height:38px;flex:none;border-radius:50%;border:none;background:rgba(10,132,255,.85);color:#fff;font-size:17px;cursor:pointer}}
 .search button:hover{{background:#1fb6ff}}
 .search:focus-within{{border-color:#38b6ff;box-shadow:0 0 0 3px rgba(56,182,255,.28),{search_shadow}}}
+#suggestBox{{position:absolute;top:calc(100% + 8px);left:0;right:0;max-height:320px;overflow-y:auto;display:none;
+ background:{panel_bg};border:1px solid {panel_border};border-radius:16px;box-shadow:0 16px 40px rgba(8,14,40,.35);
+ padding:5px;z-index:40;text-align:left}}
+#suggestBox.open{{display:block}}
+.sugg-item{{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:10px;cursor:pointer;
+ color:{fg};font-size:14px}}
+.sugg-item:hover{{background:{tile_bg}}}
+.sugg-item .sugg-label{{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.sugg-item .sugg-kind{{flex:none;font-size:11px;color:{fg_dim}}}
 .tiles{{display:flex;gap:10px 12px;flex-wrap:wrap;justify-content:center;margin-top:clamp(14px,3vh,24px);max-width:100%}}
 .tile{{width:88px;display:flex;flex-direction:column;align-items:center;gap:7px;cursor:pointer}}
 .tile-icon{{width:60px;height:60px;border-radius:17px;background:{tile_bg};
@@ -239,9 +246,10 @@ a{{color:{fg};text-decoration:none}}
 <main class="hero">
 <img class="logo" src="{_e(logo_url)}" alt="Windcros">
 <h1>Windcros</h1><p class="tagline">Explore without boundaries.</p>
-<form class="search" {search_form_attrs}><span class="search-ic">{_icon('search', 17)}</span>
+<div class="search-wrap"><form class="search" {search_form_attrs}><span class="search-ic">{_icon('search', 17)}</span>
 {search_input}
 <button type="submit" title="Search">→</button></form>
+<div id="suggestBox"></div></div>
 <div class="tiles">{tiles}
 <a class="tile" href="#" onclick="openAdd(event)"><span class="tile-icon"><span style="font-size:26px;font-weight:300">+</span></span><span class="tile-name">Add Shortcut</span></a>
 </div></main>
@@ -269,7 +277,6 @@ document.addEventListener('click',function(e){{var m=document.getElementById('th
 function toggleList(id){{document.getElementById(id).classList.toggle('open');}}
 function openAdd(e){{e.preventDefault();document.getElementById('addModal').classList.add('open');}}
 function closeAdd(){{document.getElementById('addModal').classList.remove('open');}}
-/* Add-shortcut is a native GET form (see modal markup): works even if JS fails. */
 function bridgeCall(action, args) {{
   var u = 'windcros://bridge/' + action;
   if (args && args.length) {{ var q = new URLSearchParams(); args.forEach(function(v, i) {{ q.set('a' + i, String(v)); }}); u += '?' + q.toString(); }}
@@ -281,11 +288,41 @@ window.windcros = {{}};
  'deleteDownload','clearDownloads','openDownload','openDownloadFolder','setSearchEngine',
  'setCustomSearchUrl','setHomepage','browseDownloadDir','setBool','clearBrowsingData',
  'setStartupMode','setDefaultZoom','setDiscordMode','setDiscordState','promptDiscord',
- 'checkForUpdates','setUpdateRepo','setUpdateChannel','openInternal'].forEach(function(name) {{
+ 'checkForUpdates','setUpdateRepo','setUpdateChannel','openInternal','searchSuggest'].forEach(function(name) {{
   window.windcros[name] = function() {{ bridgeCall(name, Array.prototype.slice.call(arguments)); }};
 }});
 function updateClock(){{var d=new Date();var el=document.getElementById('clockText');if(el){{el.textContent=d.toLocaleTimeString([],{{hour:'2-digit',minute:'2-digit'}})+'  '+d.toLocaleDateString([],{{weekday:'short',month:'short',day:'numeric'}});}}}}
 updateClock(); setInterval(updateClock, 10000);
+var suggTimer = null;
+function hideSuggestions(){{var b=document.getElementById('suggestBox');if(b){{b.classList.remove('open');b.innerHTML='';}}}}
+function pickSuggestion(it){{hideSuggestions();
+ if(it.target && it.target.indexOf('http')===0){{location.href=it.target;return;}}
+ var q=document.getElementById('q'); q.value=it.label;
+ var f=q.closest('form'); if(f){{if(f.requestSubmit)f.requestSubmit();else f.submit();}}}}
+window.windcrosShowSuggestions = function(items){{
+ var box=document.getElementById('suggestBox'); if(!box)return;
+ box.innerHTML='';
+ if(!items || !items.length){{box.classList.remove('open');return;}}
+ items.forEach(function(it){{
+   var d=document.createElement('div'); d.className='sugg-item';
+   var s=document.createElement('span'); s.className='sugg-label'; s.textContent=it.label; d.appendChild(s);
+   var k=document.createElement('span'); k.className='sugg-kind'; k.textContent=it.kind||''; d.appendChild(k);
+   d.onmousedown=function(e){{e.preventDefault();pickSuggestion(it);}};
+   box.appendChild(d);
+ }});
+ box.classList.add('open');
+}};
+(function(){{
+ var q=document.getElementById('q'); if(!q)return;
+ q.addEventListener('input', function(){{
+   var v=q.value;
+   if(suggTimer)clearTimeout(suggTimer);
+   if(!v.trim()){{hideSuggestions();return;}}
+   suggTimer=setTimeout(function(){{bridgeCall('searchSuggest',[v]);}},200);
+ }});
+ q.addEventListener('blur', function(){{setTimeout(hideSuggestions,150);}});
+ q.addEventListener('keydown', function(e){{if(e.key==='Escape')hideSuggestions();}});
+}})();
 document.getElementById('q').focus();
 </script></body></html>"""
 
@@ -356,21 +393,28 @@ def settings_html(settings, theme) -> str:
         sel = "selected" if settings.get("wallpaper") == name else ""
         label = {"vector": "Vector wings (follows theme)", "gradient": "Designed gradient (follows theme)"}.get(name, name.title())
         walls += f'<option value="{name}" {sel}>{label}</option>'
-    # Plain links (not a JS-driven <select>): theme switching works via
-    # navigation interception even if page JS misbehaves.
     theme_links = " ".join(
         f'<a class="btn{" primary" if settings.get("theme") == v else ""}" '
         f'href="windcros://bridge/setTheme?a0={v}">{v.title()}</a>'
         for v in ("dark", "light", "system"))
 
+    perms_html = ""
+    _perms = settings.get("site_permissions") or {}
+    if isinstance(_perms, dict):
+        for _origin in sorted(_perms):
+            _site = _perms.get(_origin) or {}
+            if isinstance(_site, dict):
+                for _feat, _allowed in sorted(_site.items()):
+                    perms_html += (f'<div class="row"><div class="grow">'
+                                   f'<span class="t">{_e(_origin)}</span>'
+                                   f'<span class="u">{_e(_feat)} — '
+                                   f'{"allowed" if _allowed else "blocked"}</span></div></div>')
+    if not perms_html:
+        perms_html = '<p class="sub">No remembered site permissions yet.</p>'
+
     def chk(key):
         return "checked" if settings.get(key) else ""
 
-    # JS-free controls (bug A2): native GET forms to windcros://bridge/... —
-    # the navigation interceptor dispatches them even if page JS misbehaves.
-    # onchange submits instantly when JS works; the Save button is the
-    # no-JS fallback. Checkbox forms send a1=false (hidden, first) then
-    # a1=true (checkbox) — the dispatcher takes the LAST a1 value.
     def bool_form(key, label):
         return ('<form method="get" action="windcros://bridge/setBool">'
                 f'<input type="hidden" name="a0" value="{key}">'
@@ -413,7 +457,8 @@ def settings_html(settings, theme) -> str:
 <div class="card"><h2>Search &amp; homepage</h2>
 {select_form('setSearchEngine', engines, 'Search engine')}<br><br>
 {text_form('setCustomSearchUrl', settings.get('custom_search_url', ''), 'Custom search URL', 'https://example.com/search?q={q}')}<br><br>
-{text_form('setHomepage', settings.get('homepage', ''), 'Homepage')}</div>
+{text_form('setHomepage', settings.get('homepage', ''), 'Homepage')}
+{bool_form('search_suggestions', 'Show search suggestions while typing (your history + Google suggestions, in the address bar and new-tab search)')}</div>
 <div class="card"><h2>Downloads</h2>
 <label>Folder <input value="{_e(settings.get('download_dir') or 'Downloads/Windcros')}" readonly style="width:340px">
 <a class="btn" href="windcros://bridge/browseDownloadDir">Browse…</a></label>
@@ -449,7 +494,11 @@ unless you enable it and Discord is running.</p>
 <div class="card"><h2>Browsing data</h2>
 <p class="sub">Remove history and download records stored by Windcros.</p>
 <button class="btn danger" onclick="if(confirm('Clear history and download list?'))bridge().clearBrowsingData()">Clear browsing data</button></div>
-<p class="sub">Windcros { _e(settings.get('_version','1.0.0')) } · Settings file: {_e(settings.get('_path',''))}</p>"""
+<div class="card"><h2>Site permissions</h2>
+<p class="sub">Camera, microphone, location and other permissions you allowed or blocked per site.</p>
+{perms_html}
+<a class="btn danger" href="windcros://bridge/clearSitePermissions">Reset all site permissions</a></div>
+<p class="sub">Windcros { _e(settings.get('_version','0.0.0')) } · Settings file: {_e(settings.get('_path',''))}</p>"""
     return _page("Settings", theme, body)
 
 
@@ -504,6 +553,85 @@ def redirect_stub_html(target_url: str) -> str:
             "</body></html>")
 
 
+_SEARCH_CSS = """
+.sr-head{display:flex;align-items:center;gap:14px;margin:6px 0 22px}
+.sr-logo{font-size:22px;font-weight:700;flex:none}
+.sr-logo span{color:#0a84ff}
+.sr-form{flex:1;display:flex;gap:8px;max-width:640px}
+.sr-form input{flex:1;min-width:0}
+.sr-result{margin-bottom:22px}
+.sr-result .sr-title{display:block;font-size:18px;font-weight:600;color:#0a84ff;margin-bottom:2px}
+.sr-result .sr-url{display:flex;align-items:center;gap:7px;color:var(--sr-dim);font-size:12.5px;margin-bottom:3px}
+.sr-result .sr-url img{width:16px;height:16px;border-radius:4px}
+.sr-snip{font-size:13.5px;line-height:1.5;color:var(--sr-text)}
+.sr-note{color:var(--sr-dim);font-size:12px;margin:26px 0 6px}
+.sr-spin{width:34px;height:34px;margin:12vh auto 18px;border-radius:50%;
+ border:3px solid var(--sr-border);border-top-color:#0a84ff;animation:sr-rot 0.9s linear infinite}
+@keyframes sr-rot{to{transform:rotate(360deg)}}
+"""
+
+
+def _search_shell(theme: str, query: str, inner: str) -> str:
+    dark = theme == "dark"
+    text = "#eef1ff" if dark else "#17203f"
+    dim = "#9aa3c7" if dark else "#5b6584"
+    border = "#2c3763" if dark else "#d5dbeF"
+    style = (f"<style>:root{{--sr-text:{text};--sr-dim:{dim};--sr-border:{border}}}"
+             f"{_SEARCH_CSS}</style>")
+    q = _e(query)
+    head = (f'<div class="sr-head"><a class="sr-logo" href="windcros://newtab">Wind<span>cros</span></a>'
+            f'<form class="sr-form" method="get" action="windcros://search">'
+            f'<input name="q" value="{q}" placeholder="Search the web..." autocomplete="off">'
+            f'<button class="btn primary" type="submit">Search</button></form></div>')
+    return style + head + inner
+
+
+def search_results_html(query: str, results: list, theme: str, engine_label: str,
+                        fallback_note: bool = False) -> str:
+    """Windcros's own search-results UI; data fetched from the engine."""
+    blocks = ""
+    for r in results:
+        url = r.get("url", "")
+        fav = favicon_url(url)
+        favicon = f'<img src="{_e(fav)}" alt="" onerror="this.style.display=\'none\'">' if fav else ""
+        host_label = _e(domain_of(url) or url)
+        blocks += (f'<div class="sr-result"><a class="sr-title" href="{_e(url)}">{_e(r.get("title", url))}</a>'
+                   f'<div class="sr-url">{favicon}<span>{host_label}</span></div>'
+                   f'<div class="sr-snip">{_e(r.get("snippet", ""))}</div></div>')
+    if not blocks:
+        blocks = '<div class="empty">No results found.</div>'
+    note = (f" via { _e(engine_label)} (the configured engine was unreachable)"
+            if fallback_note else f" via {_e(engine_label)}")
+    body = _search_shell(theme, query,
+                         f'<p class="sr-note" style="margin-top:0">Results{note} for '
+                         f'<b>{_e(query)}</b></p>{blocks}'
+                         f'<p class="sr-note">Windcros fetched these results itself — '
+                         f'open one to visit the site.</p>')
+    return _page(f"{query} - Search", theme, body)
+
+
+def search_loading_html(query: str, theme: str, engine_label: str) -> str:
+    body = _search_shell(theme, query,
+                         f'<div class="sr-spin"></div>'
+                         f'<p style="text-align:center;color:var(--sr-dim)">Searching '
+                         f'{_e(engine_label)} for <b>{_e(query)}</b>…</p>')
+    return _page(f"{query} - Search", theme, body)
+
+
+def search_error_html(query: str, theme: str, engine_label: str, direct_url: str) -> str:
+    body = _search_shell(theme, query,
+                         f'<div style="text-align:center;padding-top:9vh">'
+                         f'<div class="err-ic">{_icon("compass", 56)}</div>'
+                         f'<h1>Could not fetch results</h1>'
+                         f'<p class="sub">Windcros could not get results from {_e(engine_label)} '
+                         f'for your search (the engine may be blocking automated requests, '
+                         f'or you are offline).</p>'
+                         f'<p><a class="btn primary" href="{_e(direct_url)}">Open results on '
+                         f'{_e(engine_label)}</a> '
+                         f'<a class="btn" href="windcros://bridge/reloadPage">Try again</a></p></div>')
+    return _page(f"{query} - Search", theme, body)
+
+
 def _page(title: str, theme: str, body: str) -> str:
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>{_e(title)}</title>
 <style>{_css(theme)}</style></head><body><div class="wrap">{body}</div>
@@ -519,7 +647,7 @@ window.windcros = {{}};
  'deleteDownload','clearDownloads','openDownload','openDownloadFolder','setSearchEngine',
  'setCustomSearchUrl','setHomepage','browseDownloadDir','setBool','clearBrowsingData',
  'setStartupMode','setDefaultZoom','setDiscordMode','setDiscordState','promptDiscord',
- 'checkForUpdates','setUpdateRepo','setUpdateChannel','openInternal'].forEach(function(name) {{
+ 'checkForUpdates','setUpdateRepo','setUpdateChannel','openInternal','searchSuggest'].forEach(function(name) {{
   window.windcros[name] = function() {{ bridgeCall(name, Array.prototype.slice.call(arguments)); }};
 }});</script>
 </body></html>"""

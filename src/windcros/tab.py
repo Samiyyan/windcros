@@ -32,9 +32,6 @@ class BrowserTab(QWidget):
 
         self.view = BrowserView(profile, self)
         apply_page_settings(self.view.page(), settings)
-        # JS bridge: pages call windcros://bridge/<action> URLs, intercepted
-        # in BrowserPage.acceptNavigationRequest (see MainWindow). No
-        # QWebChannel — its client script is not served by this Qt build.
         layout.addWidget(self.view)
 
         self.view.setZoomFactor(1.0)
@@ -54,7 +51,6 @@ class BrowserTab(QWidget):
         self.progress.setValue(0)
         self.load_started.emit()
 
-    # -- properties ---------------------------------------------------------
     @property
     def url(self) -> str:
         return self.view.url().toString()
@@ -66,7 +62,8 @@ class BrowserTab(QWidget):
             return text
         if is_internal(self.url):
             return {"newtab": "New Tab", "history": "History", "bookmarks": "Bookmarks",
-                    "downloads": "Downloads", "settings": "Settings", "help": "Help"}.get(
+                    "downloads": "Downloads", "settings": "Settings", "help": "Help",
+                    "search": "Search"}.get(
                         QUrl(self.url).host(), "Windcros")
         return self.url or "New Tab"
 
@@ -77,7 +74,6 @@ class BrowserTab(QWidget):
             return ic
         return QIcon()
 
-    # -- navigation ---------------------------------------------------------
     def load(self, url: str) -> None:
         if not url:
             return

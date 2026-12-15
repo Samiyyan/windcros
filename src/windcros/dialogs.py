@@ -136,6 +136,43 @@ def certificate_dialog(parent, host: str, error_text: str) -> bool:
     return box.exec() == QMessageBox.StandardButton.Yes
 
 
+class PermissionDialog(QDialog):
+    def __init__(self, parent, host: str, label: str):
+        super().__init__(parent)
+        self.choice = None
+        self.remember = True
+        self.setWindowTitle("Permission requested")
+        self.setMinimumWidth(420)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        head = QLabel(f"Allow {host} to use your {label}?")
+        head.setStyleSheet("font-size:17px;font-weight:700;")
+        head.setWordWrap(True)
+        layout.addWidget(head)
+        layout.addWidget(QLabel(
+            f"{host} is requesting access to your {label}. "
+            "Only allow this if you trust the site."))
+        self._remember = QCheckBox("Remember my decision for this site")
+        self._remember.setChecked(True)
+        layout.addWidget(self._remember)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        deny_btn = QPushButton("Block")
+        deny_btn.clicked.connect(lambda: self._choose("deny"))
+        buttons.addWidget(deny_btn)
+        allow_btn = QPushButton("Allow")
+        allow_btn.setObjectName("primaryBtn")
+        allow_btn.clicked.connect(lambda: self._choose("allow"))
+        buttons.addWidget(allow_btn)
+        layout.addLayout(buttons)
+
+    def _choose(self, choice):
+        self.choice = choice
+        self.remember = self._remember.isChecked()
+        self.accept()
+
+
 class StorageDetailsDialog(QDialog):
     """Shows captured site-storage writes; can clear the site's storage."""
 
@@ -187,7 +224,7 @@ class DiscordPromptDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.choice = None  # "allow" | "deny" | None (dismissed)
+        self.choice = None
         self.setWindowTitle("Discord Rich Presence")
         self.setMinimumWidth(440)
         layout = QVBoxLayout(self)

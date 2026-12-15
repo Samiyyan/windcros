@@ -1,11 +1,4 @@
-"""Windcros auto-updater core (stdlib only, unit-testable).
-
-Checks GitHub Releases for new builds/tags like ``v1.0.0`` (manual stable
-tags) and ``v1.0.0-20261214.42-a1b2c3d`` (automatic per-push builds, see
-.github/workflows/release.yml), downloads the platform asset with progress
-and SHA-256 verification. All network/IO is best-effort: any failure is
-reported to the caller and never breaks browsing.
-"""
+"""Windcros auto-updater core."""
 from __future__ import annotations
 
 import hashlib
@@ -16,25 +9,33 @@ import urllib.request
 from pathlib import Path
 
 DEFAULT_REPO = "Samiyyan/windcros"
-USER_AGENT = "Windcros-Updater/1.0"
+
+try:
+    from . import __version__ as _VERSION
+except Exception:
+    _VERSION = "0.0.0"
+USER_AGENT = f"Windcros-Updater/{_VERSION}"
 
 _TAG_RE = re.compile(
-    r"^v(\d+)\.(\d+)\.(\d+)"
+    r"^(?:Windcros-)?v(\d+)\.(\d+)\.(\d+)"
     r"(?:-(\d{8})\.(\d+)-([0-9a-f]{6,})(?:\.(\d+))?)?"
     r"(?:-(.+))?$"
 )
 
 
 def version_tuple(version: str) -> tuple[int, ...]:
+    text = str(version).strip()
+    if text.lower().startswith("windcros-"):
+        text = text[len("windcros-"):]
     parts = []
-    for piece in str(version).strip().lstrip("v").split("."):
+    for piece in text.lstrip("v").split("."):
         digits = "".join(c for c in piece if c.isdigit())
         parts.append(int(digits) if digits else 0)
     return tuple(parts) or (0,)
 
 
 def parse_release_tag(tag: str) -> dict:
-    """Parse vX.Y.Z and vX.Y.Z-YYYYMMDD.<run>-<sha>[.<n>] tags."""
+    """Parse Windcros-vX.Y.Z / vX.Y.Z and their dated build variants."""
     match = _TAG_RE.match((tag or "").strip())
     if not match:
         return {"tag": tag or "", "version": version_tuple(tag or ""), "version_str": "",
@@ -62,7 +63,6 @@ def is_update_available(latest_tag: str, current_version: str,
     if latest["version"] > current:
         return True
     if latest["version"] == current and latest["is_build_tag"]:
-        # Same marketing version, but a newer automatic build (per-push).
         return True
     return False
 

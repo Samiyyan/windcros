@@ -5,7 +5,6 @@ from PyQt6.QtCore import QByteArray, QBuffer, QIODevice
 from PyQt6.QtGui import QIcon, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
 
-# Stroke-based 24x24 line icons (stroke=currentColor style, color substituted).
 _PATHS = {
     "back": ('<path d="M15 5l-7 7 7 7"/>',),
     "forward": ('<path d="M9 5l7 7-7 7"/>',),
@@ -52,7 +51,6 @@ def svg_string(name: str, color: str, filled: bool = False) -> str:
     body = body.replace("COLOR", color)
     fill = color if filled else "none"
     sw = "0" if filled else "1.8"
-    # filled star/bookmark: fill shapes but keep stroke none
     if filled and name in ("star", "bookmark", "zap", "play"):
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
                 f'<g fill="{color}" stroke="none">{body}</g></svg>')

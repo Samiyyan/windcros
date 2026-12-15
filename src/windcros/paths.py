@@ -24,7 +24,6 @@ def resource_path(*parts: str) -> Path:
         candidates.append(Path(frozen_root) / "assets" / Path(*parts).name if parts else Path(frozen_root))
     candidates.append(_project_root().joinpath(*parts))
     candidates.append(_project_root() / "assets" / Path(*parts).name if parts else _project_root())
-    # src/main.py layout: package lives in <root>/src/windcros
     candidates.append(Path(__file__).resolve().parent.parent.parent.joinpath(*parts))
     for candidate in candidates:
         if candidate.exists():
@@ -41,8 +40,6 @@ def _assets_dir_cached() -> Path:
 
 
 def assets_dir() -> Path:
-    # Cached: internal-page rendering (every reload/tab) used to stat
-    # several candidate paths per call.
     return _assets_dir_cached()
 
 

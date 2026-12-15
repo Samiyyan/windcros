@@ -1,14 +1,14 @@
 name: Release
 
 # Every push to main builds Windows/Linux/macOS and publishes a GitHub
-# Release under a brand-new, unique tag. Pushing a v* tag (e.g. v1.0.0)
-# publishes under that exact tag. A release is created only if every
-# platform build succeeds.
+# Release under a brand-new, unique tag. Pushing a Windcros-v* tag
+# publishes a stable release named "Windcros vX.Y.Z". A release is
+# created only if every platform build succeeds.
 
 on:
   push:
     branches: [main]
-    tags: ["v*.*.*"]
+    tags: ["v*.*.*", "Windcros-v*.*.*"]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,7 @@ jobs:
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
+      release_name: ${{ steps.meta.outputs.release_name }}
       is_tag_push: ${{ steps.meta.outputs.is_tag_push }}
     steps:
       - uses: actions/checkout@v4
@@ -47,22 +48,25 @@ jobs:
           DATE="$(date -u +%Y%m%d)"
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           if [ "$REF_TYPE" = "tag" ]; then
-            TAG="$REF_NAME"
+            TAG="Windcros-v${VERSION}"
+            RELEASE_NAME="Windcros v${VERSION}"
             IS_TAG=true
           else
             IS_TAG=false
-            TAG="v${VERSION}-${DATE}.${RUN_NUMBER}-${SHORT_SHA}"
+            TAG="Windcros-v${VERSION}-${DATE}.${RUN_NUMBER}-${SHORT_SHA}"
             # Guarantee uniqueness: if the tag already exists on the remote,
             # append the run attempt / a counter until it is free.
             if [ "$RUN_ATTEMPT" != "1" ]; then TAG="${TAG}.${RUN_ATTEMPT}"; fi
             N=2
             while git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; do
-              TAG="v${VERSION}-${DATE}.${RUN_NUMBER}-${SHORT_SHA}.${N}"
+              TAG="Windcros-v${VERSION}-${DATE}.${RUN_NUMBER}-${SHORT_SHA}.${N}"
               N=$((N + 1))
             done
+            RELEASE_NAME="Windcros ${TAG#Windcros-}"
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "release_name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
           echo "is_tag_push=$IS_TAG" >> "$GITHUB_OUTPUT"
           echo "Release tag: $TAG (version $VERSION, commit $SHORT_SHA)"
 
@@ -130,18 +134,19 @@ jobs:
             echo "::error::Tag $TAG already exists; refusing to overwrite."
             exit 1
           fi
-          git tag -a "$TAG" -m "Windcros $TAG"
+          git tag -a "$TAG" -m "Windcros ${TAG#Windcros-}"
           git push origin "$TAG"
       - name: Generate release notes
         shell: bash
         env:
           TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_NAME: ${{ needs.meta.outputs.release_name }}
           VERSION: ${{ needs.meta.outputs.version }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           {
-            echo "# Windcros $TAG"
+            echo "# $RELEASE_NAME"
             echo
             echo "| | |"
             echo "|---|---|"
@@ -158,7 +163,7 @@ jobs:
             echo "- **macOS:** \`Windcros-$VERSION.dmg\` (drag Windcros.app to Applications) or \`Windcros-$VERSION-macos-portable.zip\` (unzip and open Windcros.app directly)"
             echo
             echo "## Commits in this release"
-            PREV="$(git tag --sort=-v:refname | grep -v -Fx "$TAG" | grep -v -E '-.*\.' | head -n 1 || true)"
+            PREV="$(git tag --sort=-v:refname | grep -v -Fx "$TAG" | grep -v -E -- '-[0-9]{8}\.' | head -n 1 || true)"
             if [ -n "$PREV" ] && git rev-parse "$PREV^{commit}" >/dev/null 2>&1; then
               git log --pretty=format:'- %s (%h)' "$PREV..HEAD" | head -n 50 || true
             else
@@ -176,10 +181,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.meta.outputs.tag }}
-          name: Windcros ${{ needs.meta.outputs.tag }}
+          name: ${{ needs.meta.outputs.release_name }}
           body_path: release-body.md
           draft: false
-          prerelease: ${{ needs.meta.outputs.is_tag_push == 'true' && contains(needs.meta.outputs.tag, '-') || false }}
+          prerelease: ${{ needs.meta.outputs.is_tag_push == 'true' && contains(needs.meta.outputs.tag, '-20') || false }}
           files: dist-artifacts/*
           fail_on_unmatched_files: true
         env:

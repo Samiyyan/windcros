@@ -17,7 +17,7 @@ class UpdateChecker(QObject):
     update_available = pyqtSignal(dict)
     check_failed = pyqtSignal(str)
     download_progress = pyqtSignal(int)
-    download_finished = pyqtSignal(str, str)  # temp path, asset name
+    download_finished = pyqtSignal(str, str)
     download_failed = pyqtSignal(str)
 
     @staticmethod
@@ -25,7 +25,7 @@ class UpdateChecker(QObject):
         try:
             signal.emit(*args)
         except RuntimeError:
-            pass  # checker already deleted during shutdown
+            pass
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -35,7 +35,7 @@ class UpdateChecker(QObject):
         def _run():
             try:
                 release = updater.fetch_latest_release(repo, include_prereleases)
-            except Exception as exc:  # network, HTTP, JSON — all non-fatal
+            except Exception as exc:
                 self._safe_emit(self.check_failed, str(exc))
                 return
             self._safe_emit(self.update_available, release)

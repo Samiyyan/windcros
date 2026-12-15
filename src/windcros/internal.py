@@ -4,16 +4,19 @@ from __future__ import annotations
 import mimetypes
 import os
 import re
+import threading
+import time
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
-from PyQt6.QtCore import QObject, pyqtSlot
+from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 from PyQt6.QtWebEngineCore import QWebEngineUrlRequestJob, QWebEngineUrlScheme, QWebEngineUrlSchemeHandler
 
 from . import pages as page_templates
 from .paths import assets_dir
+from .search_results import (ENGINE_LABELS, SearchResultsProvider,
+                             build_search_url, engine_for_template)
 
-# Register the custom scheme before any profile is created.
 _scheme = QWebEngineUrlScheme(b"windcros")
 _scheme.setSyntax(QWebEngineUrlScheme.Syntax.Path)
 _scheme.setFlags(
@@ -41,9 +44,11 @@ class Bridge(QObject):
 
     @pyqtSlot(str)
     def openInternal(self, url: str) -> None:
-        # Scheme-handler fallback bounce (see redirect_stub_html): load the
-        # real internal page via setHtml in the current tab.
         self._c.open_internal(url)
+
+    @pyqtSlot(str)
+    def searchSuggest(self, query: str) -> None:
+        self._c.request_search_suggestions(query)
 
     @pyqtSlot()
     def reloadPage(self) -> None:
@@ -165,14 +170,66 @@ class Bridge(QObject):
     def clearBrowsingData(self) -> None:
         self._c.clear_browsing_data_full()
 
+    @pyqtSlot()
+    def clearSitePermissions(self) -> None:
+        self._c.clear_site_permissions()
+
 
 class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
+    search_ready = pyqtSignal(str, str)
+
     def __init__(self, db, settings, theme_resolver, parent=None):
         super().__init__(parent)
         self._db = db
         self._settings = settings
-        self._theme = theme_resolver  # callable() -> "dark"/"light"
+        self._theme = theme_resolver
         self._buffers: list = []
+        self._search_cache: dict = {}
+        self._search_lock = threading.Lock()
+        self._search_provider = SearchResultsProvider(self)
+        self._search_provider.ready.connect(self._on_search_fetched)
+
+    @staticmethod
+    def _search_key(engine: str, query: str):
+        return (engine, (query or "").strip().lower())
+
+    def _on_search_fetched(self, engine, query, results, used_engine, error):
+        with self._search_lock:
+            self._search_cache[self._search_key(engine, query)] = {
+                "status": "done" if results else "error",
+                "results": results or [],
+                "used": used_engine or engine,
+                "error": error or "",
+                "ts": time.time(),
+            }
+        self.search_ready.emit(engine, query)
+
+    def _render_search_page(self, parsed, theme: str) -> str:
+        query = (parse_qs(parsed.query).get("q", [""])[0] or "").strip()
+        engine = engine_for_template(self._settings.search_template) or "google"
+        label = ENGINE_LABELS.get(engine, "Google")
+        if not query:
+            return page_templates.search_results_html("", [], theme, label)
+        key = self._search_key(engine, query)
+        with self._search_lock:
+            entry = self._search_cache.get(key)
+        fresh = entry is not None and time.time() - entry["ts"] < 600
+        if fresh and entry["status"] == "done":
+            used = entry.get("used", engine)
+            return page_templates.search_results_html(
+                query, entry["results"], theme, ENGINE_LABELS.get(used, used),
+                fallback_note=(used != engine))
+        if fresh and entry["status"] == "error":
+            return page_templates.search_error_html(
+                query, theme, label, build_search_url(engine, query))
+        if not (entry and entry["status"] == "loading"
+                and time.time() - entry["ts"] < 30):
+            with self._search_lock:
+                self._search_cache[key] = {"status": "loading", "results": [],
+                                            "used": engine, "error": "",
+                                            "ts": time.time()}
+            self._search_provider.fetch(engine, query)
+        return page_templates.search_loading_html(query, theme, label)
 
     def render_page(self, url_string: str) -> str | None:
         """Render an internal page to HTML (primary path: QWebEngineView.setHtml).
@@ -202,13 +259,14 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
                 wallpaper_url = (assets / "wallpapers" / f"vector-{variant}.svg").as_uri()
             else:
                 wallpaper_url = (assets / "wallpapers" / f"{wallpaper_name}.svg").as_uri()
-            # Native GET search form when the template is a simple ?q= endpoint.
             search_action, search_field = None, "q"
             _prefix = (self._settings.search_template or "").split("{query}")[0]
             _match = re.search(r"[?&]([\w-]+)=$", _prefix)
             if _match:
                 search_field = _match.group(1)
                 search_action = _prefix[: _match.start()]
+            if engine_for_template(self._settings.search_template):
+                search_action, search_field = "windcros://search", "q"
             html = page_templates.newtab_html(
                 shortcuts=self._settings.get("shortcuts", []),
                 bookmarks=self._db.bookmarks(),
@@ -235,6 +293,7 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
                      "wallpaper", "custom_wallpaper", "enable_javascript", "disable_gpu",
                      "block_third_party_cookies", "restore_session", "show_bookmarks_bar",
                      "ask_download_location", "block_images", "storage_notifications",
+                     "search_suggestions", "site_permissions",
                      "startup_mode", "default_zoom",
                      "discord_rpc_enabled", "discord_show_title", "discord_show_domain",
                      "discord_show_elapsed", "discord_mode", "discord_custom_state",
@@ -243,14 +302,14 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
             data["_version"] = __version__
             data["_path"] = str(self._settings.path)
             html = page_templates.settings_html(data, theme)
+        elif host == "search":
+            html = self._render_search_page(parsed, theme)
         elif host == "help":
             html = page_templates.help_html(theme)
         else:
             html = page_templates.error_html(url_string, theme)
         return html
 
-    # Above this size a scheme-handler document reply stalls loadFinished
-    # in this Qt build (bug B3) — bounce through the bridge instead.
     _STUB_THRESHOLD = 2048
 
     def requestStarted(self, job: QWebEngineUrlRequestJob) -> None:
@@ -263,9 +322,6 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
             self._serve_asset(job, path)
             return
         if host == "bridge":
-            # Without a navigation interceptor (standalone views), a
-            # bridge bounce would otherwise render the error page and
-            # bounce again — terminate the chain with a tiny inert page.
             self._reply(job, "text/html", b"<!DOCTYPE html><title>Windcros</title>")
             return
         html = self.render_page(url.toString()) or ""
@@ -280,7 +336,6 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
         if path == "logo.png":
             return self._reply_file(job, assets_dir() / "logo.png")
         candidate = assets_dir() / path
-        # Prevent directory escape from crafted URLs.
         try:
             candidate.resolve().relative_to(assets_dir().resolve())
         except ValueError:

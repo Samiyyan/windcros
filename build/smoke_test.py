@@ -14,8 +14,6 @@ if os.environ.get("SMOKE_OFFSCREEN"):
 
 os.environ.setdefault("QTWEBENGINE_DISABLE_GPU", "1")
 
-# Opt-in throwaway profile: SMOKE_PROFILE_DIR=<dir> keeps smoke runs from
-# mutating the real user profile (register §J). Unset = real profile.
 if os.environ.get("SMOKE_PROFILE_DIR"):
     os.environ["WINDCROS_DATA_DIR"] = os.environ["SMOKE_PROFILE_DIR"]
 

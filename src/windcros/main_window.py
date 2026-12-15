@@ -6,18 +6,22 @@ Only the tab strip + toolbar below it are custom-drawn.
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
+from urllib.parse import parse_qs, unquote_plus, urlparse
 
 from PyQt6 import sip
 from PyQt6.QtCore import Qt, QTimer, QUrl
-from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap, QShortcut
-from PyQt6.QtWidgets import (QApplication, QCompleter, QFileDialog, QHBoxLayout, QLabel,
+from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPixmap
+from PyQt6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QLabel, QListWidget,
                              QLineEdit, QMainWindow, QMessageBox, QPushButton, QStackedWidget,
                              QVBoxLayout, QWidget)
 
 from . import __version__, icons, updater
+from .search_suggestions import SuggestionProvider
 from .update_checker import UpdateChecker
-from .dialogs import AboutDialog, ClearDataDialog, ShortcutsDialog, certificate_dialog, confirm
+from .dialogs import (AboutDialog, ClearDataDialog, PermissionDialog, ShortcutsDialog,
+                      certificate_dialog, confirm)
 from .pages import WALLPAPERS, error_html
 from .paths import assets_dir
 from .browser_view import BrowserView
@@ -26,6 +30,64 @@ from .tab import BrowserTab
 from .tabbar import TabBar
 from .theme import PALETTES, resolve_theme, stylesheet
 from .url_utils import domain_of, favicon_url, human_bytes, is_internal, normalize_input
+
+
+def _enum_bits(value) -> int:
+    try:
+        return int(value)
+    except TypeError:
+        return int(value.value)
+
+
+_SHIFT_BIT = _enum_bits(Qt.KeyboardModifier.ShiftModifier)
+_PLUS_KEY = _enum_bits(Qt.Key.Key_Plus)
+_EQUAL_KEY = _enum_bits(Qt.Key.Key_Equal)
+
+
+def _norm_shortcut_code(packed: int) -> int:
+    base = packed & 0x01FFFFFF
+    mods = packed & ~0x01FFFFFF & ~_SHIFT_BIT
+    if base in (_PLUS_KEY, _EQUAL_KEY):
+        base = _EQUAL_KEY
+    return base | mods
+
+
+def _sequence_code(text: str) -> int:
+    _CTRL = Qt.KeyboardModifier.ControlModifier
+    special = {
+        "Ctrl+Plus": (Qt.Key.Key_Plus, _CTRL),
+        "Ctrl+Equal": (Qt.Key.Key_Equal, _CTRL),
+        "Ctrl+Minus": (Qt.Key.Key_Minus, _CTRL),
+    }
+    if text in special:
+        key, mods = special[text]
+        return _norm_shortcut_code(_enum_bits(key) | _enum_bits(mods))
+    combo = QKeySequence(text)[0]
+    try:
+        packed = int(combo.toCombined())
+    except Exception:
+        packed = _enum_bits(combo.key()) | _enum_bits(combo.keyboardModifiers())
+    return _norm_shortcut_code(packed)
+
+
+_ESC_CODE = _sequence_code("Esc")
+
+_FEATURE_LABELS = {
+    "geolocation": "location",
+    "mediaaudiocapture": "microphone",
+    "mediavideocapture": "camera",
+    "mediaaudiovideocapture": "camera and microphone",
+    "notifications": "notifications",
+    "clipboardread": "clipboard read access",
+    "clipboardwrite": "clipboard write access",
+    "midisysex": "MIDI devices",
+    "pointerlock": "pointer lock",
+    "displaycapture": "screen sharing",
+}
+
+
+def _feature_label(key: str) -> str:
+    return _FEATURE_LABELS.get(key, key or "a device feature")
 
 
 def system_is_dark() -> bool:
@@ -89,11 +151,31 @@ class MainWindow(QMainWindow):
         self._resolved_theme = services.resolved_theme()
         self._tracked_icon_buttons: list[tuple] = []
         self._updating_address = False
+        self._address_editing = False
         self._showing_error: set[int] = set()
         self._popup_windows: set = set()
         self._completer_dirty = True
         self._bookmarked_urls: set | None = None
         self._overlay_scheduled = False
+        self._address_suggester = SuggestionProvider(self)
+        self._address_suggester.suggestions_ready.connect(self._on_address_suggestions)
+        self._newtab_suggester = SuggestionProvider(self)
+        self._newtab_suggester.suggestions_ready.connect(self._on_newtab_suggestions)
+        self._suggest_seq = 0
+        self._suggest_query = ""
+        self._newtab_suggest_seq = 0
+        self._newtab_suggest_query = ""
+        self._suggest_debounce = QTimer(self)
+        self._suggest_debounce.setSingleShot(True)
+        self._suggest_debounce.setInterval(180)
+        self._suggest_debounce.timeout.connect(self._fetch_address_suggestions)
+        self._suggest_entries: list[str] = []
+        self._load_watchdogs: dict[int, QTimer] = {}
+        self._db_error_seen = ""
+        self._settings_error_seen = ""
+        _handler = getattr(services, "handler", None)
+        if _handler is not None and hasattr(_handler, "search_ready"):
+            _handler.search_ready.connect(self._on_search_results_ready)
         self._session_timer = QTimer(self)
         self._session_timer.setSingleShot(True)
         self._session_timer.timeout.connect(self._save_session)
@@ -101,7 +183,7 @@ class MainWindow(QMainWindow):
         self._download_reload_timer.setSingleShot(True)
         self._download_reload_timer.timeout.connect(self._maybe_reload_downloads_page)
         self._storage_timer = QTimer(self)
-        self._storage_timer.setInterval(10000)  # gentle: see _poll_storage_events guards
+        self._storage_timer.setInterval(10000)
         self._storage_timer.timeout.connect(self._poll_storage_events)
         self._discord_timer = QTimer(self)
         self._discord_timer.setSingleShot(True)
@@ -119,7 +201,6 @@ class MainWindow(QMainWindow):
         self._storage_timer.start()
 
         self.setWindowTitle("Windcros")
-        # Native OS frame: rounded corners, real min/max/close, Snap Layouts.
         self.setWindowFlags(Qt.WindowType.Window)
         self.resize(1280, 800)
         self.setMinimumSize(720, 480)
@@ -131,7 +212,8 @@ class MainWindow(QMainWindow):
         self._build_shortcuts()
         self._apply_stylesheet()
         self.downloads.changed.connect(self._on_downloads_changed)
-        self.downloads.started.connect(lambda name: self._toast(f"Downloading {name}"))
+        self.downloads.started.connect(
+            lambda name: self._toast(f"Downloading {name}", "windcros://downloads"))
         self._on_downloads_changed()
 
         urls = [u for u in (initial_urls or []) if u]
@@ -154,14 +236,11 @@ class MainWindow(QMainWindow):
                 self.add_tab(self.settings.get("homepage") or "windcros://newtab", activate=True)
         self.refresh_bookmarks_bar()
         self._restore_geometry()
-        # First-run Discord consent prompt (once a decision is remembered,
-        # it never shows again; Settings can re-show it any time).
         if not self.settings.get("discord_decided", False):
             QTimer.singleShot(700, self._maybe_prompt_discord)
         if self.settings.get("auto_check_updates", True) and (self.settings.get("update_repo") or "").strip():
             QTimer.singleShot(3000, lambda: self.check_for_updates(manual=False))
 
-    # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         central = QWidget(self)
         central.setObjectName("chrome")
@@ -170,13 +249,11 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Title bar ---------------------------------------------------------
         self._title_bar = QWidget(central)
         self._title_bar.setObjectName("titleBar")
         title_layout = QHBoxLayout(self._title_bar)
         title_layout.setContentsMargins(6, 1, 8, 1)
         title_layout.setSpacing(6)
-        # (No logo/app-title here — the native OS title bar already shows them.)
         self.tab_bar = TabBar(self._title_bar)
         self.tab_bar.tab_selected.connect(lambda i: self.switch_tab(i))
         self.tab_bar.tab_closed.connect(lambda i: self.close_tab(i))
@@ -185,10 +262,8 @@ class MainWindow(QMainWindow):
         self.tab_bar.tabs_reordered.connect(self._reorder_tab)
         title_layout.addWidget(self.tab_bar, 1)
 
-        # Window buttons are the OS's own (native title bar) — no fakes.
         root.addWidget(self._title_bar)
 
-        # Toolbar -------------------------------------------------------------
         toolbar = QWidget(central)
         toolbar.setObjectName("toolbar")
         tb = QHBoxLayout(toolbar)
@@ -205,7 +280,7 @@ class MainWindow(QMainWindow):
         self._address.setObjectName("addressBar")
         self._address.setPlaceholderText("Search or enter address…")
         self._address.returnPressed.connect(self._address_submitted)
-        self._address.focusInEvent = self._address_focus_in  # replaced below via event filter style
+        self._address.focusInEvent = self._address_focus_in
         self._address.installEventFilter(self)
         self._lock_action = QAction(icons.icon("search", "#9aa3c7", 16), "Site information", self._address)
         self._lock_action.triggered.connect(self._show_site_info)
@@ -213,12 +288,13 @@ class MainWindow(QMainWindow):
         self._star_action = QAction(icons.icon("star", "#9aa3c7", 16), "Bookmark this page (Ctrl+D)", self._address)
         self._star_action.triggered.connect(self.toggle_bookmark_current)
         self._address.addAction(self._star_action, QLineEdit.ActionPosition.TrailingPosition)
-        from PyQt6.QtCore import QStringListModel
-        self._completer_model = QStringListModel(self)
-        self._completer = QCompleter(self._completer_model, self._address)
-        self._completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        self._completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
-        self._address.setCompleter(self._completer)
+        self._address.textChanged.connect(self._on_address_text_changed)
+        self._suggest_popup = QListWidget(central)
+        self._suggest_popup.setObjectName("suggestPopup")
+        self._suggest_popup.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._suggest_popup.hide()
+        self._suggest_popup.itemClicked.connect(
+            lambda item: self._pick_suggestion(item.text()))
         self._address.setMaximumWidth(780)
         self._address.setMinimumWidth(280)
         tb.addStretch(1)
@@ -234,7 +310,6 @@ class MainWindow(QMainWindow):
         tb.addWidget(self._menu_btn)
         root.addWidget(toolbar)
 
-        # Bookmarks bar ---------------------------------------------------------
         self._bookmarks_bar = QWidget(central)
         self._bookmarks_bar.setObjectName("bookmarkBar")
         self._bookmarks_bar.setVisible(bool(self.settings.get("show_bookmarks_bar")))
@@ -244,11 +319,9 @@ class MainWindow(QMainWindow):
         self._bm_buttons_layout = bm_layout
         root.addWidget(self._bookmarks_bar)
 
-        # Tabs stack ------------------------------------------------------------
         self._stack = QStackedWidget(central)
         root.addWidget(self._stack, 1)
 
-        # Overlays (find bar, download tray, toast, link status) --------------
         self._find_bar = self._build_find_bar(central)
         self._download_tray = self._build_download_tray(central)
         self._storage_toast = self._build_storage_toast(central)
@@ -256,7 +329,7 @@ class MainWindow(QMainWindow):
         self._toast_label = QLabel(central)
         self._toast_label.setObjectName("toastLabel")
         self._toast_label.hide()
-        self._toast_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._toast_label.setWordWrap(True)
         self._link_label = QLabel(central)
         self._link_label.setObjectName("toastLabel")
         self._link_label.hide()
@@ -264,6 +337,9 @@ class MainWindow(QMainWindow):
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._toast_label.hide)
+        for _w in (self._toast_label, self._storage_toast, self._storage_toast_text,
+                   self._update_toast, self._update_toast_text):
+            _w.installEventFilter(self)
 
     def _build_find_bar(self, parent) -> QWidget:
         bar = QWidget(parent)
@@ -335,21 +411,73 @@ class MainWindow(QMainWindow):
         return btn
 
     def eventFilter(self, obj, event) -> bool:
+        from PyQt6.QtCore import QEvent as _QEvent
+        if event.type() == _QEvent.Type.ShortcutOverride and self.isActiveWindow():
+            try:
+                mod_bits = int(event.modifiers())
+            except TypeError:
+                mod_bits = int(event.modifiers().value)
+            code = _norm_shortcut_code(_enum_bits(event.key()) | mod_bits)
+            if self._suggest_popup.isVisible() and self._address.hasFocus() \
+                    and code == _ESC_CODE:
+                return False
+            for wanted_code, slot in getattr(self, "_shortcut_map", []):
+                if code == wanted_code:
+                    slot()
+                    event.accept()
+                    return True
+        if event.type() == _QEvent.Type.MouseButtonRelease:
+            if obj is getattr(self, "_toast_label", None) and getattr(self, "_toast_url", ""):
+                url = self._toast_url
+                self._toast_url = ""
+                self._toast_label.hide()
+                self.navigate_current(url)
+                return True
+            if obj in (getattr(self, "_storage_toast", None),
+                       getattr(self, "_storage_toast_text", None)):
+                self._open_storage_origin()
+                return True
+            if obj in (getattr(self, "_update_toast", None),
+                       getattr(self, "_update_toast_text", None)):
+                self._open_update_dialog()
+                return True
         if obj is self._address:
             from PyQt6.QtCore import QEvent
+            if event.type() == QEvent.Type.KeyPress:
+                key = event.key()
+                popup = self._suggest_popup
+                if key in (Qt.Key.Key_Up, Qt.Key.Key_Down) and self._suggest_entries:
+                    if not popup.isVisible():
+                        self._show_suggest_popup()
+                    row = popup.currentRow()
+                    last = len(self._suggest_entries) - 1
+                    if key == Qt.Key.Key_Down:
+                        row = 0 if row < 0 else min(last, row + 1)
+                    else:
+                        row = last if row < 0 else max(0, row - 1)
+                    popup.setCurrentRow(row)
+                    return True
+                if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Tab):
+                    if popup.isVisible() and popup.currentRow() >= 0:
+                        self._pick_suggestion(self._suggest_entries[popup.currentRow()])
+                        return True
+                if key == Qt.Key.Key_Escape and popup.isVisible():
+                    popup.hide()
+                    return True
             if event.type() == QEvent.Type.FocusIn and not self._updating_address:
                 self._address.selectAll()
                 self._refresh_completer()
             if event.type() == QEvent.Type.FocusOut and not self._address.hasFocus():
+                self._address_editing = False
+                self._hide_suggest_popup()
                 tab = self._current_tab()
                 if tab is not None:
                     QTimer.singleShot(0, lambda: self._sync_address(tab.url))
         return super().eventFilter(obj, event)
 
-    def _address_focus_in(self, event):  # kept for compatibility; real work in eventFilter
+    def _address_focus_in(self, event):
         super().focusInEvent(event)
 
-    # -------------------------------------------------------------- styling
     def _apply_stylesheet(self) -> None:
         self._resolved_theme = self.services.resolved_theme()
         self.setStyleSheet(stylesheet(self._resolved_theme))
@@ -365,9 +493,6 @@ class MainWindow(QMainWindow):
                 btn.setIcon(icons.icon(attr.replace("_find_", "").replace("_btn", ""),
                                        self.chrome_icon_color(), 16))
         self._refresh_tab_bar()
-        # Bookmark buttons are coloured purely by stylesheet objectName —
-        # a theme change needs no rebuild (that also re-queried the DB
-        # and churned widgets). Visibility may follow the setting.
         self._bookmarks_bar.setVisible(bool(self.settings.get("show_bookmarks_bar")))
         self._update_toolbar_state()
 
@@ -384,8 +509,6 @@ class MainWindow(QMainWindow):
         self._toast(f"Theme: {mode.title()}")
 
     def apply_wallpaper(self, name: str) -> None:
-        # WALLPAPERS includes "vector" — the previous hard-coded list
-        # omitted it, so picking the Vector wallpaper silently did nothing.
         if name not in WALLPAPERS:
             return
         self.settings.update({"wallpaper": name, "custom_wallpaper": ""})
@@ -410,10 +533,9 @@ class MainWindow(QMainWindow):
             tab.reload()
         self._toast("Custom wallpaper applied")
 
-    # -------------------------------------------------------------- tabs
     @property
     def _tabs(self) -> list[BrowserTab]:
-        return [self._stack.widget(i) for i in range(self._stack.count())]  # type: ignore[return-value]
+        return [self._stack.widget(i) for i in range(self._stack.count())]
 
     def tab_count(self) -> int:
         return self._stack.count()
@@ -436,13 +558,12 @@ class MainWindow(QMainWindow):
                 return
             last_url, last_ts = _tab._last_internal_load
             if url_str == last_url and time.time() - last_ts < 1.0:
-                return  # our own setHtml() navigation — ignore
-            # Defer the load out of the navigation-policy callback:
-            # calling setHtml synchronously here stalls/crashes clicks.
+                return
             QTimer.singleShot(0, lambda u=url_str, _t=_tab: _t.load(u))
 
         tab.view.browser_page.navigation_interceptor = _intercept_nav
         tab.view.browser_page.certificate_decision = self._certificate_decision
+        tab.view.browser_page.permission_decision = self._decide_permission
         tab.view.open_in_new_tab_requested.connect(lambda u: self.add_tab(normalize_input(u, self.settings.search_template) if not u.startswith("view-source:") else u))
         tab.view.page().linkHovered.connect(lambda u: self._show_link(u, tab))
         tab.view.page().findTextFinished.connect(
@@ -451,6 +572,7 @@ class MainWindow(QMainWindow):
         tab.url_changed.connect(lambda _u, _tab=tab: self._on_tab_changed(_tab))
         tab.icon_changed.connect(lambda _tab=tab: self._refresh_tab_bar())
         tab.load_started.connect(self._update_toolbar_state)
+        tab.load_started.connect(lambda _tab=tab: self._arm_load_watchdog(_tab))
         tab.view.loadFinished.connect(lambda ok, _tab=tab: self._on_load_finished(ok, _tab))
         try:
             tab.set_zoom(float(self.settings.get("default_zoom", 100)) / 100.0)
@@ -532,6 +654,7 @@ class MainWindow(QMainWindow):
         page = view.browser_page
         page.navigation_interceptor = _intercept
         page.certificate_decision = self._certificate_decision
+        page.permission_decision = self._decide_permission
         page.popup_handler = lambda wt: self._popup_page(wt)
         page.windowCloseRequested.connect(container.close)
         view.open_in_new_tab_requested.connect(
@@ -541,6 +664,8 @@ class MainWindow(QMainWindow):
     def switch_tab(self, index: int) -> None:
         if 0 <= index < self._stack.count():
             self._stack.setCurrentIndex(index)
+            self._address_editing = False
+            self._hide_suggest_popup()
             self._refresh_tab_bar()
             tab = self._current_tab()
             if tab is not None:
@@ -568,7 +693,6 @@ class MainWindow(QMainWindow):
         current = self._current_tab()
         tab = tabs.pop(source)
         tabs.insert(target, tab)
-        # QStackedWidget has no public move; rebuild order.
         for t in tabs:
             self._stack.removeWidget(t)
         for t in tabs:
@@ -579,9 +703,6 @@ class MainWindow(QMainWindow):
         self._schedule_session_save()
 
     def _refresh_tab_bar(self) -> None:
-        # Rebuilding tab buttons on every title/url/icon signal is costly
-        # on chatty pages (YouTube fires these constantly) — skip when
-        # nothing visible actually changed.
         current = self._stack.currentIndex()
         sig = []
         for i, tab in enumerate(self._tabs):
@@ -626,7 +747,6 @@ class MainWindow(QMainWindow):
                 widget.deleteLater()
         self.switch_tab(0)
 
-    # -------------------------------------------------------------- navigation
     def navigate_current(self, url: str) -> None:
         tab = self._current_tab()
         if tab is None:
@@ -638,10 +758,150 @@ class MainWindow(QMainWindow):
         self.navigate_current(query)
 
     def _address_submitted(self) -> None:
+        self._address_editing = False
         text = self._address.text()
-        self._completer.popup().hide()
+        self._hide_suggest_popup()
         self.navigate_current(text)
         self._address.clearFocus()
+
+    def _pick_suggestion(self, text: str) -> None:
+        text = (text or "").strip()
+        if not text:
+            return
+        self._address_editing = False
+        self._hide_suggest_popup()
+        self.navigate_current(text)
+        self._address.clearFocus()
+
+    def _hide_suggest_popup(self) -> None:
+        popup = getattr(self, "_suggest_popup", None)
+        if popup is not None:
+            popup.hide()
+
+    def _show_suggest_popup(self) -> None:
+        popup = self._suggest_popup
+        central = self.centralWidget()
+        if central is None or not self._suggest_entries:
+            popup.hide()
+            return
+        pos = self._address.mapTo(central, QPoint(0, self._address.height() + 2))
+        popup.move(pos)
+        popup.setFixedWidth(self._address.width())
+        popup.setFixedHeight(min(340, len(self._suggest_entries) * 30 + 12))
+        popup.show()
+        popup.raise_()
+
+    def _populate_suggest_popup(self) -> None:
+        popup = self._suggest_popup
+        current = popup.currentRow()
+        popup.clear()
+        for entry in self._suggest_entries:
+            popup.addItem(entry)
+        if 0 <= current < len(self._suggest_entries):
+            popup.setCurrentRow(current)
+        if (self._suggest_entries and self._address_editing and self._address.hasFocus()
+                and self._address.text().strip() and not self._updating_address):
+            self._show_suggest_popup()
+        else:
+            popup.hide()
+
+    def _instant_matches(self, query: str) -> list[str]:
+        """History + bookmark matches from the local DB (no network)."""
+        q = (query or "").strip()
+        if not q:
+            return []
+        entries = [r["url"] for r in self.db.history(limit=6, query=q)]
+        low = q.lower()
+        for b in self.db.bookmarks():
+            if low in b["url"].lower() or low in (b.get("title") or "").lower():
+                entries.append(b["url"])
+            if len(entries) >= 10:
+                break
+        return entries
+
+    _SEARCH_URL_MARKERS = ("google.com/search", "bing.com/search", "&sei=",
+                           "duckduckgo.com/?q=", "search.brave.com/search")
+
+    def _set_completer_entries(self, entries: list[str]) -> None:
+        deduped = list(dict.fromkeys(
+            e for e in entries
+            if e and not any(m in e for m in self._SEARCH_URL_MARKERS)))[:12]
+        if deduped != self._suggest_entries:
+            self._suggest_entries = deduped
+            self._populate_suggest_popup()
+        self._completer_dirty = False
+
+    def _on_address_text_changed(self, _text: str) -> None:
+        if self._updating_address:
+            return
+        self._address_editing = True
+        q = self._address.text().strip()
+        self._suggest_seq += 1
+        self._suggest_debounce.stop()
+        if not q:
+            self._set_completer_entries([])
+            return
+        self._set_completer_entries(self._instant_matches(q))
+        if self.settings.get("search_suggestions", True):
+            self._suggest_debounce.start()
+
+    def _fetch_address_suggestions(self) -> None:
+        q = self._address.text().strip()
+        if not q or not self.settings.get("search_suggestions", True):
+            return
+        self._suggest_seq += 1
+        self._suggest_query = q
+        self._address_suggester.fetch(self._suggest_seq, q)
+
+    def _on_address_suggestions(self, seq: int, suggestions: list) -> None:
+        if seq != self._suggest_seq:
+            return
+        if self._address.text().strip() != self._suggest_query:
+            return
+        entries = self._instant_matches(self._suggest_query)
+        entries += [str(s) for s in suggestions]
+        self._set_completer_entries(entries)
+
+    def _on_search_results_ready(self, _engine: str, query: str) -> None:
+        """A background windcros://search fetch finished: reload any of
+        this window's tabs showing that search (loading -> results)."""
+        for tab in self._tabs:
+            url = tab.url
+            if url.startswith("windcros://search"):
+                shown = parse_qs(urlparse(url).query).get("q", [""])[0]
+                if shown.strip().lower() == (query or "").strip().lower():
+                    tab.reload()
+
+    def request_search_suggestions(self, query: str) -> None:
+        """Bridge slot target: fetch Google suggestions for the new-tab
+        search box and render them via runJavaScript into Windcros's
+        own dropdown (history matches first, then Google)."""
+        q = (query or "").strip()
+        if not q or not self.settings.get("search_suggestions", True):
+            return
+        self._newtab_suggest_seq += 1
+        self._newtab_suggest_query = q
+        self._newtab_suggester.fetch(self._newtab_suggest_seq, q)
+
+    def _on_newtab_suggestions(self, seq: int, suggestions: list) -> None:
+        if seq != self._newtab_suggest_seq:
+            return
+        tab = self._current_tab()
+        if tab is None or not (tab.url == "windcros://newtab" or tab.url.rstrip("/").endswith("newtab")):
+            return
+        items: list[dict] = []
+        for r in self.db.history(limit=4, query=self._newtab_suggest_query):
+            items.append({"label": (r.get("title") or r["url"])[:120],
+                          "target": r["url"], "kind": "History"})
+        for s in suggestions:
+            items.append({"label": str(s)[:150], "target": "", "kind": "Google"})
+        import json
+        payload = json.dumps(items[:10], ensure_ascii=False)
+        try:
+            tab.view.page().runJavaScript(
+                f"window.windcrosShowSuggestions({payload})", lambda _r: None)
+        except Exception:
+            pass
 
     def reload_current(self) -> None:
         tab = self._current_tab()
@@ -662,21 +922,27 @@ class MainWindow(QMainWindow):
 
     def _sync_address(self, url: str) -> None:
         self._updating_address = True
-        if is_internal(url) and url.rstrip("/").endswith("newtab"):
-            self._address.setText("")
-            self._lock_action.setIcon(icons.icon("search", "#9aa3c7", 16))
-        elif is_internal(url):
-            self._address.setText(url)
-            self._lock_action.setIcon(icons.icon("search", "#9aa3c7", 16))
-        else:
-            self._address.setText(url)
-            self._lock_action.setIcon(icons.icon("lock", "#2ee59d", 16))
-        self._update_star()
-        self._updating_address = False
+        try:
+            editing = self._address_editing and self._address.hasFocus()
+            if is_internal(url) and url.rstrip("/").endswith("newtab"):
+                display = ""
+                self._lock_action.setIcon(icons.icon("search", "#9aa3c7", 16))
+            elif is_internal(url):
+                display = url
+                if url.startswith("windcros://search?"):
+                    from urllib.parse import parse_qs, unquote_plus
+                    display = unquote_plus(parse_qs(urlparse(url).query).get("q", [""])[0])
+                self._lock_action.setIcon(icons.icon("search", "#9aa3c7", 16))
+            else:
+                display = url
+                self._lock_action.setIcon(icons.icon("lock", "#2ee59d", 16))
+            if not editing:
+                self._address.setText(display)
+            self._update_star()
+        finally:
+            self._updating_address = False
 
     def _is_bookmarked(self, url: str) -> bool:
-        # Cached URL set: _sync_address runs on every URL change (SPA
-        # navigations included) and used to hit SQLite each time.
         if self._bookmarked_urls is None:
             self._bookmarked_urls = {b["url"] for b in self.db.bookmarks()}
         return url in self._bookmarked_urls
@@ -711,17 +977,16 @@ class MainWindow(QMainWindow):
                                 f"{url}\n\nDomain: {domain_of(url) or '—'}\n{secure}\n{bookmarked}")
 
     def _refresh_completer(self) -> None:
-        # Lazy: history changes mark the model dirty; the (relatively
-        # expensive) rebuild happens here — on address-bar focus — not
-        # after every page load. Dedup via dict.fromkeys (was O(n²)).
         if not self._completer_dirty:
+            return
+        q = self._address.text().strip()
+        if q:
+            self._set_completer_entries(self._instant_matches(q))
             return
         entries = [r["url"] for r in self.db.history(limit=300)]
         entries += [b["url"] for b in self.db.bookmarks()]
-        self._completer_model.setStringList(list(dict.fromkeys(entries)))
-        self._completer_dirty = False
+        self._set_completer_entries(entries)
 
-    # -------------------------------------------------------------- tab events
     def _on_tab_changed(self, tab: BrowserTab) -> None:
         if __import__("os").environ.get("WINDCROS_DEBUG"):
             print("on_tab_changed url=", tab.url, "title=", tab.title, flush=True)
@@ -733,9 +998,71 @@ class MainWindow(QMainWindow):
         self._schedule_session_save()
         self._schedule_discord_update()
 
+    def _arm_load_watchdog(self, tab: BrowserTab, timeout_ms: int = 40000) -> None:
+        self._cancel_load_watchdog(tab)
+        timer = QTimer(tab)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda _tab=tab: self._load_watchdog_timeout(_tab))
+        timer.start(timeout_ms)
+        self._load_watchdogs[id(tab)] = timer
+
+    def _cancel_load_watchdog(self, tab: BrowserTab) -> None:
+        timer = self._load_watchdogs.pop(id(tab), None)
+        if timer is not None:
+            timer.stop()
+
+    def _load_watchdog_timeout(self, tab: BrowserTab) -> None:
+        self._load_watchdogs.pop(id(tab), None)
+        try:
+            if id(tab) not in {id(t) for t in self._tabs} or not tab.is_loading():
+                return
+            url = tab.url
+        except RuntimeError:
+            return
+        if url.startswith(("http://", "https://", "file://")):
+            tab.stop()
+            self._show_error_page(tab, url)
+
+    def _show_error_page(self, tab: BrowserTab, url: str) -> None:
+        if id(tab) in self._showing_error:
+            return
+        self._showing_error.add(id(tab))
+        try:
+            tab.view.setHtml(error_html(url, self._resolved_theme), QUrl(url))
+        except RuntimeError:
+            return
+        QTimer.singleShot(700, lambda _t=tab, _u=url: self._verify_error_page(_t, _u, 0))
+
+    def _verify_error_page(self, tab: BrowserTab, url: str, attempt: int) -> None:
+        try:
+            if id(tab) not in self._showing_error or tab.url != url:
+                return
+            if tab.title == "Page failed to load":
+                return
+        except RuntimeError:
+            return
+        if attempt < 1:
+            try:
+                tab.view.setHtml(error_html(url, self._resolved_theme), QUrl(url))
+            except RuntimeError:
+                return
+            QTimer.singleShot(700, lambda _t=tab, _u=url: self._verify_error_page(_t, _u, attempt + 1))
+        else:
+            self._toast(f"Couldn't load {domain_of(url) or url} — storage may be full. "
+                        "Free some disk space, then reload.")
+
+    def _check_storage_errors(self) -> None:
+        err = getattr(self.db, "last_error", "") or ""
+        if err and err != self._db_error_seen:
+            self._db_error_seen = err
+            self._toast("Couldn't save browsing data — storage may be full")
+        elif not err:
+            self._db_error_seen = ""
+
     def _on_load_finished(self, ok: bool, tab: BrowserTab) -> None:
         if __import__("os").environ.get("WINDCROS_DEBUG"):
             print("loadFinished ok=", ok, "url=", tab.url, flush=True)
+        self._cancel_load_watchdog(tab)
         self._update_toolbar_state()
         if tab is self._current_tab():
             self._update_star()
@@ -744,6 +1071,7 @@ class MainWindow(QMainWindow):
             self._showing_error.discard(id(tab))
             if not was_error_page and tab.url.startswith(("http://", "https://")):
                 self.db.add_history(tab.url, tab.title)
+                self._check_storage_errors()
                 if not self.settings.get("storage_notifications", True):
                     pass
                 else:
@@ -751,15 +1079,14 @@ class MainWindow(QMainWindow):
                     try:
                         tab.view.page().runJavaScript(STORAGE_HOOK_SCRIPT, lambda _r: None)
                     except Exception:
-                        pass  # storage watching must never break page loads
+                        pass
                 self._completer_dirty = True
             if tab is self._current_tab():
                 self._sync_address(tab.url)
         else:
             url = tab.url
-            if url.startswith(("http://", "https://")) and id(tab) not in self._showing_error:
-                self._showing_error.add(id(tab))
-                tab.view.setHtml(error_html(url, self._resolved_theme), QUrl(url))
+            if url.startswith(("http://", "https://", "file://")):
+                self._show_error_page(tab, url)
         self._schedule_session_save()
         self._schedule_discord_update()
 
@@ -777,7 +1104,6 @@ class MainWindow(QMainWindow):
 
     def refresh_bookmarks_bar(self) -> None:
         self._bookmarks_bar.setVisible(bool(self.settings.get("show_bookmarks_bar")))
-        # clear old buttons (immediate delete avoids zombie widgets)
         while self._bm_buttons_layout.count():
             item = self._bm_buttons_layout.takeAt(0)
             if item.widget() is not None:
@@ -793,7 +1119,6 @@ class MainWindow(QMainWindow):
             self._bm_buttons_layout.addWidget(btn)
         self._bm_buttons_layout.addStretch(1)
 
-    # -------------------------------------------------------------- bridge API
     def add_shortcut(self, name: str, url: str) -> None:
         name = name.strip()
         url = url.strip()
@@ -837,7 +1162,6 @@ class MainWindow(QMainWindow):
             self.settings.set("download_dir", path)
             self._toast("Download folder updated")
 
-    # -------------------------------------------------------------- Discord Rich Presence
     def _schedule_discord_update(self) -> None:
         timer = getattr(self, "_discord_timer", None)
         if timer is not None:
@@ -876,7 +1200,7 @@ class MainWindow(QMainWindow):
         dialog = DiscordPromptDialog(self)
         dialog.exec()
         if dialog.choice is None:
-            return  # dismissed — decide next launch, keep current setting
+            return
         remember = dialog.remember
         if dialog.choice == "allow":
             self.settings.set("discord_rpc_enabled", True)
@@ -956,8 +1280,6 @@ class MainWindow(QMainWindow):
         parsed = urlparse(url_str)
         action = parsed.path.strip("/")
         raw = parse_qs(parsed.query)
-        # LAST value per key: checkbox forms send a1=false (hidden) then
-        # a1=true (the checkbox) — the checkbox must win when present.
         values = [raw.get(f"a{i}", [""])[-1] for i in range(4) if f"a{i}" in raw]
         debug = __import__("os").environ.get("WINDCROS_DEBUG")
         if debug:
@@ -967,10 +1289,6 @@ class MainWindow(QMainWindow):
             if debug:
                 print("bridge: no handler for", action, flush=True)
             return
-        # pyqtSlot annotations arrive as strings ("int"/"bool") because
-        # internal.py uses `from __future__ import annotations` — accept
-        # both real types and their string names, with an explicit map as
-        # the primary source of truth.
         int_actions = {"deleteHistory", "deleteBookmark", "pauseDownload", "resumeDownload",
                        "cancelDownload", "deleteDownload", "openDownload", "openDownloadFolder"}
         args = []
@@ -992,14 +1310,11 @@ class MainWindow(QMainWindow):
             else:
                 args.append(v)
         def _execute():
-            # Runs after acceptNavigationRequest has returned — executing
-            # handlers (which may reload the tab) re-entrantly inside the
-            # navigation policy callback stalls Chromium's navigation.
             try:
                 handler(*args)
             except TypeError:
                 try:
-                    handler(*values)  # last resort: raw strings (pyqtSlot converts)
+                    handler(*values)
                 except Exception:
                     if debug:
                         import traceback; traceback.print_exc()
@@ -1010,7 +1325,7 @@ class MainWindow(QMainWindow):
                 return
             if action in ("deleteHistory", "clearHistory", "deleteBookmark",
                           "deleteDownload", "clearDownloads", "chooseWallpaper",
-                          "browseDownloadDir", "clearBrowsingData", "addShortcut",
+                          "browseDownloadDir", "clearBrowsingData", "clearSitePermissions", "addShortcut",
                           "pauseDownload", "resumeDownload", "cancelDownload"):
                 if tab is not None and tab is self._current_tab() and is_internal(tab.url):
                     tab.reload()
@@ -1026,7 +1341,6 @@ class MainWindow(QMainWindow):
         except Exception:
             self.add_tab(url)
 
-    # -------------------------------------------------------------- updates
     def check_for_updates(self, manual: bool = False) -> None:
         self._manual_update_check = manual
         repo = (self.settings.get("update_repo") or updater.DEFAULT_REPO).strip()
@@ -1186,8 +1500,6 @@ class MainWindow(QMainWindow):
                 dest.mkdir(parents=True, exist_ok=True)
                 with tarfile.open(path) as archive:
                     archive.extractall(dest, filter="data")
-                # Portable tarball layout is -C dist Windcros (see
-                # build/build_linux.sh): the executable is Windcros/Windcros.
                 exe = dest / "Windcros" / "Windcros"
                 open_path(exe if exe.exists() else dest / "Windcros")
                 _fail("Extracted the new build — run Windcros/Windcros from that folder.")
@@ -1208,10 +1520,6 @@ class MainWindow(QMainWindow):
                 exe = Path(sys.executable).resolve()
                 bundle = exe.parents[2] if len(exe.parents) > 2 else None
                 if bundle is not None and bundle.suffix == ".app" and bundle.resolve() != new_app.resolve():
-                    # Move the running bundle ASIDE first (the old code
-                    # moved it onto itself, copytree then failed, and the
-                    # recovery path deleted the user's app). Only delete
-                    # the backup after the new bundle is in place.
                     backup = Path(tempfile.gettempdir()) / "Windcros-backup.app"
                     shutil.rmtree(backup, ignore_errors=True)
                     shutil.move(str(bundle), str(backup))
@@ -1236,7 +1544,6 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             _fail(str(exc))
 
-    # -------------------------------------------------------------- storage notifications
     def _ask_download_location(self, filename: str, directory) -> str | None:
         path, _ = QFileDialog.getSaveFileName(
             self, "Save file", str(Path(directory) / filename))
@@ -1283,21 +1590,21 @@ class MainWindow(QMainWindow):
 
     def _poll_storage_events(self) -> None:
         if not self.isVisible():
-            return  # don't spend cycles polling a hidden/minimised window
+            return
         if not self.settings.get("storage_notifications", True):
-            return  # notifications off: no JS polling overhead at all
+            return
         live_ids = {id(tab) for tab in self._tabs}
         self._hooked_tab_ids.intersection_update(live_ids)
         for tab in self._tabs:
             if tab.is_loading():
-                continue  # mid-navigation: hook/poll would race the new page
+                continue
             if id(tab) in self._hooked_tab_ids and tab.url.startswith(("http://", "https://")):
                 try:
                     tab.view.page().runJavaScript(
                         STORAGE_POLL_SCRIPT,
                         lambda result, _tab=tab: self._on_storage_events(result, _tab))
                 except Exception:
-                    pass  # polling must never freeze/spam the UI
+                    pass
 
     def _on_storage_events(self, result, tab: BrowserTab) -> None:
         if not result:
@@ -1305,7 +1612,7 @@ class MainWindow(QMainWindow):
         import time as _time
         origin = domain_of(tab.url) or tab.url
         latest = None
-        for ev in list(result)[:25]:  # cap work per batch on chatty sites
+        for ev in list(result)[:25]:
             if not isinstance(ev, dict):
                 continue
             record = {
@@ -1361,7 +1668,6 @@ class MainWindow(QMainWindow):
             lambda checked: self.set_bool_setting("storage_notifications", bool(checked)))
         dialog.exec()
 
-    # -------------------------------------------------------------- find
     def open_find(self) -> None:
         self._find_bar.show()
         self._place_overlays()
@@ -1392,7 +1698,6 @@ class MainWindow(QMainWindow):
             except Exception:
                 self._find_count.setText("")
 
-    # -------------------------------------------------------------- downloads tray
     def _toggle_download_tray(self) -> None:
         if self._download_tray.isVisible():
             self._download_tray.hide()
@@ -1415,7 +1720,6 @@ class MainWindow(QMainWindow):
             tab.reload()
 
     def _rebuild_download_tray(self) -> None:
-        # clear previous rows
         while self._tray_body.count():
             item = self._tray_body.takeAt(0)
             if item.widget():
@@ -1462,7 +1766,6 @@ class MainWindow(QMainWindow):
             layout.addLayout(buttons_row)
             self._tray_body.addWidget(row)
 
-    # -------------------------------------------------------------- menu / shortcuts
     def _open_main_menu(self) -> None:
         from PyQt6.QtWidgets import QMenu
         menu = QMenu(self)
@@ -1534,10 +1837,8 @@ class MainWindow(QMainWindow):
 
     def _build_shortcuts(self) -> None:
         def sc(keys, slot):
-            shortcut = QShortcut(QKeySequence(keys), self)
-            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
-            shortcut.activated.connect(slot)
-            return shortcut
+            self._shortcut_map.append((_sequence_code(keys), slot))
+        self._shortcut_map: list = []
         sc("Ctrl+T", lambda: self.add_tab("windcros://newtab"))
         sc("Ctrl+W", lambda: self.close_tab(self._stack.currentIndex()))
         sc("Ctrl+Tab", lambda: self.switch_tab((self._stack.currentIndex() + 1) % self.tab_count() if self.tab_count() else 0))
@@ -1561,6 +1862,9 @@ class MainWindow(QMainWindow):
         sc("Alt+Right", lambda: self._current_tab() and self._current_tab().forward())
         sc("Alt+Home", self.go_home)
         sc("Esc", self._escape_pressed)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
 
     def _escape_pressed(self) -> None:
         if self._find_bar.isVisible():
@@ -1573,10 +1877,12 @@ class MainWindow(QMainWindow):
                 tab.stop()
 
     def _focus_address(self) -> None:
+        tab = self._current_tab()
+        if tab is not None:
+            tab.view.clearFocus()
         self._address.setFocus(Qt.FocusReason.ShortcutFocusReason)
         self._address.selectAll()
 
-    # -------------------------------------------------------------- misc
     def _certificate_decision(self, error) -> bool:
         try:
             url = error.url().toString()
@@ -1586,63 +1892,88 @@ class MainWindow(QMainWindow):
             host, description = "this site", "Certificate error"
         return certificate_dialog(self, host, str(description))
 
+    def _decide_permission(self, origin: str, feature_key: str) -> bool:
+        store = dict(self.settings.get("site_permissions") or {})
+        site = store.get(origin) or {}
+        if feature_key in site:
+            return bool(site[feature_key])
+        host = domain_of(origin) or origin
+        dialog = PermissionDialog(self, host, _feature_label(feature_key))
+        dialog.exec()
+        if dialog.choice is None:
+            return False
+        granted = dialog.choice == "allow"
+        if dialog.remember:
+            store.setdefault(origin, {})[feature_key] = granted
+            self.settings.set("site_permissions", store)
+        return granted
+
+    def clear_site_permissions(self) -> None:
+        self.settings.set("site_permissions", {})
+        self._toast("Site permissions cleared")
+
     def _show_link(self, url: str, tab: BrowserTab) -> None:
         if tab is not self._current_tab() or not url:
             self._link_label.hide()
             return
         if self._link_label.text() == url:
-            return  # hover signals repeat; avoid relayout churn
+            return
         self._link_label.setText(url)
         self._schedule_place_overlays()
 
-    def _toast(self, text: str) -> None:
+    def _open_storage_origin(self) -> None:
+        origin = getattr(self, "_storage_last_origin", "")
+        if not origin:
+            return
+        for i, tab in enumerate(self._tabs):
+            if domain_of(tab.url) == origin:
+                self.switch_tab(i)
+                return
+        self.navigate_current(f"https://{origin}")
+
+    def _toast(self, text: str, url: str = "") -> None:
+        self._toast_url = url
         self._toast_label.setText(text)
-        self._toast_label.adjustSize()
         self._toast_label.show()
         self._place_overlays()
         self._toast_timer.start(2200)
 
     def _place_overlays(self) -> None:
-        if self._find_bar.isVisible():
-            w = self._find_bar.sizeHint().width()
-            self._find_bar.resize(max(w, 380), self._find_bar.sizeHint().height())
-            x = (self.width() - self._find_bar.width()) // 2
-            y = self.height() - self._find_bar.height() - 18
-            self._find_bar.move(max(8, x), max(8, y))
-            self._find_bar.raise_()
         if self._download_tray.isVisible():
             self._download_tray.adjustSize()
             x = self.width() - self._download_tray.width() - 12
             y = self._title_bar.height() + 44
             self._download_tray.move(max(8, x), y)
             self._download_tray.raise_()
-        self._toast_label.move((self.width() - self._toast_label.width()) // 2,
-                               self.height() - self._toast_label.height() - 64)
-        self._toast_label.raise_()
-        if getattr(self, "_update_toast", None) is not None and self._update_toast.isVisible():
-            self._update_toast.adjustSize()
-            ux = max(8, (self.width() - self._update_toast.width()) // 2)
-            uy = self.height() - self._update_toast.height() - (68 + self._link_label.height() + 8 if self._link_label.text() else 68)
-            self._update_toast.move(ux, uy)
-            self._update_toast.raise_()
-        if getattr(self, "_storage_toast", None) is not None and self._storage_toast.isVisible():
-            self._storage_toast.adjustSize()
-            sx = max(8, (self.width() - self._storage_toast.width()) // 2)
-            sy = self.height() - self._storage_toast.height() - (68 + self._link_label.height() + 8 if self._link_label.text() else 12)
-            self._storage_toast.move(sx, sy)
-            self._storage_toast.raise_()
+        max_w = max(180, min(340, int(self.width() * 0.4)))
+        stack_y = [self.height() - 12]
+
+        def stack(widget, cap=True):
+            if cap:
+                widget.setMaximumWidth(max_w)
+            if hasattr(widget, "setWordWrap"):
+                widget.setWordWrap(True)
+            widget.adjustSize()
+            stack_y[0] -= widget.height()
+            widget.move(max(8, self.width() - widget.width() - 12), max(8, stack_y[0]))
+            widget.raise_()
+            stack_y[0] -= 8
+
         if self._link_label.text():
             self._link_label.show()
-            self._link_label.setMaximumWidth(max(160, int(self.width() * 0.46)))
-            self._link_label.adjustSize()
-            # Bottom-centre: clear of the Quick Access panel (left) and the
-            # secure badge (right) on the new-tab page.
-            x = max(8, (self.width() - self._link_label.width()) // 2)
-            y = self.height() - self._link_label.height() - 68  # clear of the bottom action pill
-            self._link_label.move(x, y)
-            self._link_label.raise_()
+            stack(self._link_label)
         else:
             self._link_label.hide()
+        if self._toast_label.isVisible():
+            stack(self._toast_label)
+        if getattr(self, "_storage_toast", None) is not None and self._storage_toast.isVisible():
+            stack(self._storage_toast)
+        if getattr(self, "_update_toast", None) is not None and self._update_toast.isVisible():
+            stack(self._update_toast)
+        if self._find_bar.isVisible():
+            w = self._find_bar.sizeHint().width()
+            self._find_bar.resize(max(w, 380), self._find_bar.sizeHint().height())
+            stack(self._find_bar, cap=False)
 
     def _schedule_session_save(self) -> None:
         self._session_timer.start(400)
@@ -1650,9 +1981,12 @@ class MainWindow(QMainWindow):
     def _save_session(self) -> None:
         tabs = [t.url for t in self._tabs if t.url]
         self.settings.set("session", {"tabs": tabs, "active": self._stack.currentIndex()})
+        err = getattr(self.settings, "save_error", "") or ""
+        if err and err != self._settings_error_seen:
+            self._settings_error_seen = err
+            self._toast("Couldn't save settings/session — storage may be full")
 
     def _restore_geometry(self) -> None:
-        # Session only restores tabs (per Settings); window geometry per-launch default.
         pass
 
     def toggle_maximized(self) -> None:
@@ -1663,8 +1997,6 @@ class MainWindow(QMainWindow):
         self._apply_stylesheet()
 
     def _schedule_place_overlays(self) -> None:
-        # resizeEvent fires per-pixel while dragging; coalesce the
-        # adjustSize()/move() work to once per event-loop turn.
         if self._overlay_scheduled:
             return
         self._overlay_scheduled = True
@@ -1674,12 +2006,13 @@ class MainWindow(QMainWindow):
             try:
                 self._place_overlays()
             except RuntimeError:
-                pass  # window deleted between schedule and execution
+                pass
 
         QTimer.singleShot(0, _run)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._hide_suggest_popup()
         self._schedule_place_overlays()
 
     def showEvent(self, event):
@@ -1697,4 +2030,4 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
-from PyQt6.QtCore import QPoint  # noqa: E402  (used by menu positioning)
+from PyQt6.QtCore import QPoint

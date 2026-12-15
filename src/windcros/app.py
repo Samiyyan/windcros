@@ -12,7 +12,7 @@ from . import __app_name__, __version__
 from .database import Database
 from .discord_rpc import DiscordRPCManager
 from .downloads import DownloadManager
-from .internal import Bridge, InternalSchemeHandler  # noqa: F401  (registers windcros:// scheme on import)
+from .internal import Bridge, InternalSchemeHandler
 from .main_window import MainWindow, system_is_dark
 from .paths import app_data_dir
 from .profile import make_profile
@@ -33,7 +33,7 @@ class AppServices:
         self.download_manager = download_manager
         self.handler = handler
         self.data_dir = app_data_dir()
-        self.new_window = None  # set by run(): callable(url) -> MainWindow
+        self.new_window = None
 
     def make_bridge(self, controller) -> Bridge:
         return Bridge(controller)
@@ -71,7 +71,6 @@ def create_app(argv=None) -> QApplication:
 
 def run(argv=None) -> int:
     argv = list(sys.argv if argv is None else argv)
-    # Must run before any WebEngine profile/page creation.
     preliminary_settings = Settings()
     if preliminary_settings.get("disable_gpu"):
         os.environ.setdefault("QTWEBENGINE_DISABLE_GPU", "1")
@@ -97,9 +96,6 @@ def run(argv=None) -> int:
             else:
                 target.add_tab(normalized)
 
-    # Single instance: a second launch forwards its URLs to the running
-    # instance and exits, instead of fighting over the profile cache lock
-    # (register §K2). WINDCROS_ALLOW_MULTIPLE=1 bypasses (smoke tests).
     instance = None
     if os.environ.get("WINDCROS_ALLOW_MULTIPLE") != "1":
         instance = SingleInstance(app_data_dir())
@@ -123,11 +119,6 @@ def run(argv=None) -> int:
     windows.append(first)
     first.show()
     exit_code = app.exec()
-    # Tear windows down in order so QtWebEngine pages/profiles are destroyed
-    # before interpreter shutdown. deleteLater() alone leaves pages alive
-    # when the profile is released ("Release of profile requested but
-    # WebEnginePage still not deleted") — delete windows synchronously,
-    # flush deferred deletions, only then release the profile.
     from PyQt6 import sip
     for window in list(windows):
         try:

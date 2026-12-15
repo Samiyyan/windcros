@@ -22,8 +22,6 @@ PALETTES = {
     },
 }
 
-# Dark and light palettes are full themes: chrome, toolbar, tabs and
-# dialogs all follow the resolved theme. Page (internal-page) text below.
 PAGE_TEXT = {"dark": ("#eef1ff", "#9aa3c7", "#1b2340"), "light": ("#17203f", "#5b6584", "#ffffff")}
 
 

@@ -34,11 +34,10 @@ class DownloadManager(QObject):
         super().__init__(parent)
         self._db = db
         self._settings = settings
-        self._requests: dict[int, QWebEngineDownloadRequest] = {}  # db id -> request
+        self._requests: dict[int, QWebEngineDownloadRequest] = {}
         self._progress_last_write: dict[int, float] = {}
-        self.ask_callback = None  # callable(filename, dir) -> path | None, set by MainWindow
+        self.ask_callback = None
 
-    # -- incoming downloads ----------------------------------------------
     def handle_request(self, request: QWebEngineDownloadRequest) -> None:
         filename = request.suggestedFileName() or "download"
         directory = self._settings.download_dir
@@ -60,10 +59,6 @@ class DownloadManager(QObject):
         request.accept()
 
         def on_progress(received: int, total_: int, _id=db_id):
-            # downloadProgress fires many times a second; writing the DB
-            # and emitting `changed` (full tray rebuild) per tick stalled
-            # the UI during downloads. Throttle to ~4 updates/sec —
-            # state changes (pause/complete/cancel) still write instantly.
             now = time.monotonic()
             if now - self._progress_last_write.get(_id, 0.0) < 0.25:
                 return
@@ -94,7 +89,6 @@ class DownloadManager(QObject):
         self.started.emit(target.name)
         self.changed.emit()
 
-    # -- controls (called from bridge / tray) -----------------------------
     def _request(self, db_id: int):
         return self._requests.get(int(db_id))
 
@@ -141,7 +135,6 @@ class DownloadManager(QObject):
     def active_count(self) -> int:
         return self._db.active_download_count()
 
-    # -- opening ------------------------------------------------------------
     def open_file(self, db_id: int) -> None:
         for rec in self._db.downloads(limit=1000):
             if rec["id"] == int(db_id) and rec["path"] and Path(rec["path"]).exists():
@@ -159,7 +152,7 @@ def open_path(path: Path) -> None:
     path = Path(path)
     try:
         if sys.platform == "win32":
-            os.startfile(str(path))  # noqa: S606 - user-initiated open
+            os.startfile(str(path))
         elif sys.platform == "darwin":
             subprocess.Popen(["open", str(path)])
         else:

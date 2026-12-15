@@ -12,7 +12,7 @@ import time
 
 DISCORD_APP_ID = "1581973596123697154"
 
-_MAX_LEN = 120  # Discord caps details/state at 128 bytes; stay safely under.
+_MAX_LEN = 120
 
 
 def _clip(text: str) -> str:
@@ -81,7 +81,6 @@ class DiscordRPCManager:
         self._thread = None
         self._closed = False
 
-    # -- worker ---------------------------------------------------------------
     def _ensure_worker(self) -> None:
         if self._thread is None or not self._thread.is_alive():
             import threading
@@ -115,7 +114,6 @@ class DiscordRPCManager:
             self._presence = None
             self._next_retry = time.time() + 30
 
-    # -- connection lifecycle ----------------------------------------------
     def _connect(self) -> bool:
         if self._presence is not None:
             return True
@@ -130,7 +128,7 @@ class DiscordRPCManager:
             return True
         except Exception:
             self._presence = None
-            self._next_retry = now + 30  # don't hammer a missing Discord client
+            self._next_retry = now + 30
             return False
 
     def _disconnect_now(self) -> None:
@@ -159,19 +157,15 @@ class DiscordRPCManager:
             thread.join(timeout=2)
         self._disconnect_now()
 
-    # -- updates -------------------------------------------------------------
     def _enqueue(self, activity) -> None:
         if self._closed:
             return
         self._ensure_worker()
         with self._cond:
-            self._pending = activity  # coalesce: only the latest matters
+            self._pending = activity
             self._cond.notify()
 
     def update(self, activity: dict | None) -> None:
-        # Disabled/no-op case: don't wake the worker thread on every tab
-        # or title change just to disconnect a connection that never
-        # existed (this runs on the UI thread's hot paths).
         if activity is None and self._presence is None and self._pending == "__UNSET__":
             return
         self._enqueue(activity)

@@ -24,13 +24,13 @@ SEARCH_ENGINES = {
 }
 
 DEFAULTS: dict = {
-    "theme": "dark",  # dark | light | system
+    "theme": "dark",
     "search_engine": "google",
     "custom_search_url": "",
     "homepage": "windcros://newtab",
     "download_dir": "",
     "restore_session": True,
-    "wallpaper": "vector",  # vector (follows theme) | gradient | sunset|ocean|forest|aurora
+    "wallpaper": "vector",
     "custom_wallpaper": "",
     "_wallpaper_vector_migrated": False,
     "_wallpaper_vector_migrated_v2": False,
@@ -40,22 +40,24 @@ DEFAULTS: dict = {
     "block_third_party_cookies": False,
     "enable_javascript": True,
     "hardware_acceleration": True,
-    "startup_mode": "homepage",  # homepage | newtab (ignored when restoring a session)
+    "startup_mode": "homepage",
     "default_zoom": 100,
     "ask_download_location": False,
     "block_images": False,
     "storage_notifications": True,
+    "search_suggestions": True,
+    "site_permissions": {},
     "discord_rpc_enabled": False,
     "update_repo": "Samiyyan/windcros",
     "auto_check_updates": True,
-    "update_channel": "stable",  # stable | all (incl. pre-releases)
+    "update_channel": "stable",
     "last_seen_release_tag": "",
     "dismissed_release_tag": "",
     "discord_decided": False,
     "discord_show_title": True,
     "discord_show_domain": False,
     "discord_show_elapsed": True,
-    "discord_mode": "current_page",  # current_page | generic
+    "discord_mode": "current_page",
     "discord_custom_state": "",
     "shortcuts": deepcopy(DEFAULT_SHORTCUTS),
     "session": {"tabs": [], "active": 0},
@@ -70,6 +72,7 @@ class Settings:
         self._lock = threading.RLock()
         self._data: dict = deepcopy(DEFAULTS)
         self._download_dir_cache: Path | None = None
+        self.save_error: str = ""
         self.load()
 
     @property
@@ -85,10 +88,6 @@ class Settings:
                         merged = deepcopy(DEFAULTS)
                         merged.update(stored)
                         self._data = merged
-                        # One-time migrations: installs from before the Vector
-                        # default keep showing it instead of the old photo/
-                        # gradient defaults. v2 uses a fresh flag because v1
-                        # already ran (and was overwritten) on some installs.
                         if not self._data.get("_wallpaper_vector_migrated"):
                             if self._data.get("wallpaper") in ("sunset", "gradient"):
                                 self._data["wallpaper"] = "vector"
@@ -97,14 +96,11 @@ class Settings:
                             if self._data.get("wallpaper") in ("sunset", "gradient"):
                                 self._data["wallpaper"] = "vector"
                             self._data["_wallpaper_vector_migrated_v2"] = True
-                        # GPU acceleration off by default: Chromium's GPU
-                        # process crash-loops on virtualized/old drivers
-                        # ("Failed to create GLES3 context"), eating CPU.
                         if not self._data.get("_gpu_default_migrated_v3"):
                             self._data["disable_gpu"] = True
                             self._data["_gpu_default_migrated_v3"] = True
                 except (OSError, ValueError):
-                    pass  # corrupt settings fall back to defaults, never crash
+                    pass
 
     def save(self) -> None:
         with self._lock:
@@ -113,8 +109,9 @@ class Settings:
                 tmp = self._path.with_suffix(".json.tmp")
                 tmp.write_text(json.dumps(self._data, indent=2, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(self._path)
-            except OSError:
-                pass
+                self.save_error = ""
+            except OSError as exc:
+                self.save_error = str(exc)
 
     def get(self, key: str, default=None):
         with self._lock:
@@ -136,8 +133,6 @@ class Settings:
 
     @property
     def download_dir(self) -> Path:
-        # Cached: this is consulted for every download request and used to
-        # mkdir() on each access.
         if self._download_dir_cache is not None:
             return self._download_dir_cache
         raw = self.get("download_dir") or ""

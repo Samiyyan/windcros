@@ -1,6 +1,6 @@
 ; Windcros Inno Setup installer script (Windows)
 #ifndef MyAppVersion
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "0.0.0"
 #endif
 #define MyAppName "Windcros"
 #define MyAppPublisher "Windcros"

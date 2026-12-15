@@ -12,17 +12,64 @@ from PyQt6.QtWidgets import QMenu
 from . import icons
 
 
+def feature_key(feature) -> str:
+    name = getattr(feature, "name", None)
+    if not name:
+        text = str(feature)
+        name = text.rsplit(".", 1)[-1].rsplit(":", 1)[-1].strip()
+    return "".join(c for c in name.lower() if c.isalnum())
+
+
 class BrowserPage(QWebEnginePage):
-    certificate_error_confirm = pyqtSignal(object, object)  # error, callback holder list
+    certificate_error_confirm = pyqtSignal(object, object)
 
     def __init__(self, profile, parent=None):
         super().__init__(profile, parent)
-        self.certificate_decision = None  # callable(error) -> bool, set by owner
+        self.certificate_decision = None
+        self.permission_decision = None
+        if hasattr(self, "permissionRequested"):
+            self.permissionRequested.connect(self._on_permission_requested)
+        elif hasattr(self, "featurePermissionRequested"):
+            self.featurePermissionRequested.connect(self._on_feature_permission)
+
+    def _ask_permission(self, origin: str, feature) -> bool:
+        if self.permission_decision is None:
+            return False
+        try:
+            return bool(self.permission_decision(origin, feature_key(feature)))
+        except Exception:
+            return False
+
+    def _on_permission_requested(self, permission) -> None:
+        try:
+            origin = permission.origin().toString()
+            granted = self._ask_permission(origin, permission.permissionType())
+            if granted:
+                permission.grant()
+            else:
+                permission.deny()
+        except Exception:
+            try:
+                permission.deny()
+            except Exception:
+                pass
+
+    def _on_feature_permission(self, origin, feature) -> None:
+        granted = self._ask_permission(origin.toString(), feature)
+        profile = self.profile()
+        setter = getattr(profile, "setFeaturePermission", None)
+        if setter is None:
+            return
+        try:
+            from PyQt6.QtWebEngineCore import QWebEngineProfile
+            state_cls = getattr(QWebEngineProfile, "PermissionState", None)
+            if state_cls is None:
+                return
+            setter(origin, feature, state_cls.Granted if granted else state_cls.Denied)
+        except Exception:
+            pass
 
     def acceptNavigationRequest(self, url, _nav_type, _is_main_frame) -> bool:
-        # windcros:// pages are delivered via setHtml (see BrowserTab.load);
-        # intercept main-frame navigations to them so Chromium never has
-        # to pull the document through the scheme handler.
         if url.scheme() == "windcros":
             if os.environ.get("WINDCROS_DEBUG"):
                 print("acceptNavigationRequest:", url.toString(), flush=True)
@@ -33,7 +80,6 @@ class BrowserPage(QWebEnginePage):
         return super().acceptNavigationRequest(url, _nav_type, _is_main_frame)
 
     def createWindow(self, window_type):
-        # Owner replaces this via `popup_handler` attribute -> new tab.
         handler = getattr(self, "popup_handler", None)
         if handler is not None:
             return handler(window_type)
@@ -58,11 +104,11 @@ class BrowserView(QWebEngineView):
         page = BrowserPage(profile, self)
         self.setPage(page)
         self.setZoomFactor(1.0)
-        self._owner = None  # MainWindow sets popup_handler + menu actions
+        self._owner = None
 
     @property
     def browser_page(self) -> BrowserPage:
-        return self.page()  # type: ignore[return-value]
+        return self.page()
 
     def createWindow(self, window_type):
         handler = getattr(self.browser_page, "popup_handler", None)
@@ -70,7 +116,6 @@ class BrowserView(QWebEngineView):
             return handler(window_type)
         return None
 
-    # -- context menu ------------------------------------------------------
     def contextMenuEvent(self, event):
         hit_fn = getattr(self.page(), "hitTestContent", None)
         hit = hit_fn(event.pos()) if hit_fn is not None else None

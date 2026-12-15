@@ -4,8 +4,7 @@ from pathlib import Path
 
 
 def _read_version() -> str:
-    """Single source of truth is the repo-root VERSION file (bundled into
-    frozen builds at _MEIPASS/VERSION by windcros.spec)."""
+    """Read the version from the repo-root VERSION file."""
     candidates = []
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
@@ -20,7 +19,7 @@ def _read_version() -> str:
             continue
         if text and text[0].isdigit():
             return text
-    return "2.1.0"  # fallback only if VERSION file is somehow missing
+    return "0.0.0"
 
 
 __version__ = _read_version()

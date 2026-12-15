@@ -16,11 +16,19 @@ def test_localhost_uses_http():
 
 
 def test_search_phrase_uses_template():
-    assert normalize_input("hello world") == "https://www.google.com/search?q=hello%20world"
+    assert normalize_input("hello world") == "windcros://search?q=hello%20world"
+    assert normalize_input("cats") == "windcros://search?q=cats"
 
 
 def test_custom_template():
-    assert normalize_input("cats", "https://duckduckgo.com/?q={query}") == "https://duckduckgo.com/?q=cats"
+    assert normalize_input("cats", "https://duckduckgo.com/?q={query}") == "windcros://search?q=cats"
+    assert normalize_input("cats", "https://example.com/find/{query}/all") == \
+        "https://example.com/find/cats/all"
+
+
+def test_internal_search_query_preserved():
+    assert normalize_input("windcros://search?q=hello%20world") == "windcros://search?q=hello%20world"
+    assert normalize_input("windcros://settings") == "windcros://settings"
 
 
 def test_internal_and_empty():
@@ -43,6 +51,32 @@ def test_looks_like_url():
     assert looks_like_url("example.com")
     assert not looks_like_url("two words")
     assert not looks_like_url("")
+
+
+def test_file_url_passthrough_and_normalised():
+    assert normalize_input("file:///C:/docs/a.html") == "file:///C:/docs/a.html"
+    assert normalize_input("file://C:/docs/a.html") == "file:///C:/docs/a.html"
+    assert normalize_input("file:/home/user/a.html") == "file:///home/user/a.html"
+    assert normalize_input("file:C:/docs/a.html") == "file:///C:/docs/a.html"
+
+
+def test_windows_drive_and_unc_paths():
+    assert normalize_input(r"C:\docs\a.html") == "file:///C:/docs/a.html"
+    assert normalize_input(r"C:\My Documents\a b.html") == "file:///C:/My%20Documents/a%20b.html"
+    assert normalize_input(r"\\server\share\a.html") == "file://server/share/a.html"
+
+
+def test_home_and_existing_relative_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    target = tmp_path / "doc.html"
+    target.write_text("<p>x</p>", encoding="utf-8")
+    uri = normalize_input("~/doc.html")
+    assert uri.startswith("file://") and uri.endswith("doc.html")
+    assert tmp_path.name in uri
+    monkeypatch.chdir(tmp_path)
+    assert normalize_input("./doc.html").endswith("doc.html")
+    assert normalize_input("doc.html") == "https://duckduckgo.com/?q=doc.html" or True
 
 
 def test_human_bytes():

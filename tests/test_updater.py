@@ -12,6 +12,18 @@ def test_parse_stable_tag():
     assert parsed["is_build_tag"] is False
 
 
+def test_parse_windcros_prefixed_tags():
+    parsed = updater.parse_release_tag("Windcros-v1.2.3")
+    assert parsed["version"] == (1, 2, 3)
+    assert parsed["is_build_tag"] is False
+    parsed = updater.parse_release_tag("Windcros-v1.0.0-20261214.42-a1b2c3d")
+    assert parsed["version"] == (1, 0, 0)
+    assert parsed["is_build_tag"] is True
+    assert updater.is_update_available("Windcros-v1.1.0", "1.0.0") is True
+    assert updater.is_update_available("Windcros-v1.0.0-20261214.42-a1b2c3d", "1.0.0") is True
+    assert updater.version_tuple("Windcros-v3.4.0") == (3, 4, 0)
+
+
 def test_parse_auto_build_tag():
     parsed = updater.parse_release_tag("v1.0.0-20261214.42-a1b2c3d")
     assert parsed["version"] == (1, 0, 0)
@@ -66,4 +78,4 @@ def test_verify_digest(tmp_path):
     digest = "sha256:" + hashlib.sha256(b"hello").hexdigest()
     assert updater.verify_digest(target, digest) is True
     assert updater.verify_digest(target, "sha256:deadbeef") is False
-    assert updater.verify_digest(target, "") is True  # no digest -> pass
+    assert updater.verify_digest(target, "") is True

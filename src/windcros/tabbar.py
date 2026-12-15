@@ -1,15 +1,13 @@
 """Custom tab bar: tab buttons, close buttons, new-tab button, drag reorder."""
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QMimeData, QPoint, pyqtSignal
-from PyQt6.QtGui import QDrag, QIcon, QMouseEvent, QPixmap
+from PyQt6.QtCore import QEvent, Qt, QMimeData, QPoint, QTimer, pyqtSignal
+from PyQt6.QtGui import QDrag, QFontMetrics, QIcon, QMouseEvent, QPixmap
 from PyQt6 import sip
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QWidget
 
 from . import icons
 
-# Shared pixmaps: set_tab() used to re-render these SVGs for every tab on
-# every rebuild.
 _CLOSE_PIXMAP = None
 _GLOBE_PIXMAP = None
 
@@ -38,7 +36,7 @@ class TabButton(QPushButton):
         super().__init__(parent)
         self.index = index
         self.setObjectName("tabButton")
-        self.setMinimumWidth(118)
+        self.setMinimumWidth(24)
         self.setMaximumWidth(190)
         self.setFixedHeight(28)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -53,6 +51,7 @@ class TabButton(QPushButton):
         self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close_btn.clicked.connect(self.close_requested.emit)
         layout = QHBoxLayout(self)
+        self._layout = layout
         layout.setContentsMargins(7, 3, 3, 3)
         layout.setSpacing(6)
         layout.addWidget(self._icon_label)
@@ -61,13 +60,28 @@ class TabButton(QPushButton):
         self._dragging = False
         self._sig = None
 
-    def set_tab(self, title: str, icon: QIcon, active: bool) -> None:
+    def set_tab(self, title: str, icon: QIcon, active: bool, width: int = 190) -> None:
         self.setObjectName("tabButtonActive" if active else "tabButton")
         self.style().unpolish(self)
         self.style().polish(self)
-        self._title_label.setText(title)
+        show_close = width >= 76
+        show_title = width >= 44
+        self._close_btn.setVisible(show_close)
+        self._title_label.setVisible(show_title)
+        if show_title:
+            avail = max(8, width - 40)
+            text = QFontMetrics(self._title_label.font()).elidedText(
+                title, Qt.TextElideMode.ElideRight, avail)
+            self._title_label.setText(text)
+        else:
+            self._title_label.setText("")
         self._title_label.setToolTip(title)
         self._close_btn.setIcon(QIcon(_close_pixmap()))
+        if show_title:
+            self._layout.setContentsMargins(7, 3, 3, 3)
+        else:
+            side = max(0, (width - 16) // 2)
+            self._layout.setContentsMargins(side, 3, 0, 3)
         if icon is not None and not icon.isNull():
             self._icon_label.setPixmap(icon.pixmap(16, 16))
         else:
@@ -110,7 +124,7 @@ class TabBar(QWidget):
         super().__init__(parent)
         self.setObjectName("tabBar")
         self.setAcceptDrops(True)
-        self.setFixedHeight(38)  # one slim strip row — no tall empty band
+        self.setFixedHeight(38)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 1, 6, 1)
         layout.setSpacing(4)
@@ -120,7 +134,11 @@ class TabBar(QWidget):
         self._scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self._scroll.viewport().setStyleSheet("background: transparent;")
+        self._scroll.viewport().installEventFilter(self)
         self._container = QWidget(self._scroll)
+        self._container.installEventFilter(self)
+        self._last_ensured_active = -1
+        self._last_data = None
         self._container.setStyleSheet("background: transparent;")
         self._tabs_layout = QHBoxLayout(self._container)
         self._tabs_layout.setContentsMargins(0, 2, 0, 2)
@@ -137,10 +155,6 @@ class TabBar(QWidget):
         layout.addWidget(self._new_btn)
 
     def mousePressEvent(self, event):
-        # Presses that reach the tab strip background (not a tab/button)
-        # start a native system move — the usual "drag the tab strip to
-        # move the window" behaviour, now that the OS title bar is native
-        # and our strip is the topmost custom area.
         if event.button() == Qt.MouseButton.LeftButton:
             handle = self.window().windowHandle() if self.window() is not None else None
             if handle is not None:
@@ -177,6 +191,8 @@ class TabBar(QWidget):
         the button's *current* index, and set_tab() runs only for
         buttons whose (title, active, icon) actually changed.
         """
+        self._last_data = (list(titles_icons), active)
+        widths = self._tab_widths(len(titles_icons))
         while len(self._buttons) > len(titles_icons):
             btn = self._buttons.pop()
             self._tabs_layout.removeWidget(btn)
@@ -188,6 +204,7 @@ class TabBar(QWidget):
                 btn = self._buttons[i]
             else:
                 btn = TabButton(i, self._container)
+                btn.installEventFilter(self)
                 btn.clicked.connect(lambda _checked=False, b=btn: self.tab_selected.emit(b.index))
                 btn.close_requested.connect(lambda b=btn: self.tab_closed.emit(b.index))
                 btn.middle_clicked.connect(lambda b=btn: self.tab_closed.emit(b.index))
@@ -200,11 +217,76 @@ class TabBar(QWidget):
                 icon_key = icon.cacheKey() if icon is not None and not icon.isNull() else 0
             except Exception:
                 icon_key = 0
-            sig = (title, i == active, icon_key)
+            w = widths[i]
+            btn.setFixedWidth(w)
+            sig = (title, i == active, icon_key, w)
             if btn._sig != sig:
                 btn._sig = sig
-                btn.set_tab(title, icon, i == active)
+                btn.set_tab(title, icon, i == active, w)
             btn.setVisible(True)
+        if active != self._last_ensured_active:
+            self._last_ensured_active = active
+            self.ensure_active_visible(active)
+
+    def _tab_widths(self, count: int) -> list[int]:
+        if count <= 0:
+            return []
+        avail = self._scroll.viewport().width()
+        if avail <= 0:
+            avail = max(200, self.width() - 44)
+        per = (avail - 4 * (count - 1)) // count
+        return [max(24, min(190, per))] * count
+
+    def _relayout_widths(self) -> None:
+        if self._last_data is not None and self._buttons:
+            data, active = self._last_data
+            self.update_tabs(data, active)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._relayout_widths)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._relayout_widths)
+
+    def ensure_active_visible(self, active: int) -> None:
+        if 0 <= active < len(self._buttons):
+            btn = self._buttons[active]
+
+            def _ensure():
+                try:
+                    self._scroll.ensureWidgetVisible(btn, 8, 0)
+                except Exception:
+                    pass
+
+            _ensure()
+            QTimer.singleShot(0, _ensure)
+
+    def _scroll_by_wheel(self, event) -> bool:
+        bar = self._scroll.horizontalScrollBar()
+        if bar.maximum() <= 0:
+            return False
+        pixels = event.pixelDelta()
+        delta = pixels.x() if pixels.x() else pixels.y()
+        if not delta:
+            angles = event.angleDelta()
+            delta = int((angles.x() or angles.y()) * 0.75)
+        if not delta:
+            return False
+        bar.setValue(bar.value() - delta)
+        event.accept()
+        return True
+
+    def wheelEvent(self, event):
+        if self._scroll_by_wheel(event):
+            return
+        super().wheelEvent(event)
+
+    def eventFilter(self, _obj, event) -> bool:
+        if event.type() == QEvent.Type.Wheel:
+            return self._scroll_by_wheel(event)
+        return super().eventFilter(_obj, event)
 
     def dragEnterEvent(self, event):
         if event.mimeData().hasText() and "windcros-tab:" in event.mimeData().text():

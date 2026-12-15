@@ -32,7 +32,6 @@ def test_newtab_system_mode_marked_selected():
 def test_newtab_designed_light_theme_is_light():
     html = newtab_html(shortcuts=[], bookmarks=[], history=[], theme="light",
                        wallpaper_name="gradient")
-    # designed light background: white gradient, dark foreground text, no photo
     assert "#17203f" in html
     assert "linear-gradient(155deg,#ffffff" in html
     assert "wallpapers/sunset.svg" not in html

@@ -26,12 +26,12 @@ def test_current_page_title_and_domain_privacy(tmp_path):
     settings = make_settings(tmp_path, discord_rpc_enabled=True)
     activity = build_activity(settings, "Example Domain", "https://example.com/path?secret=1", start_ts=1000.0)
     assert activity["details"] == "Example Domain"
-    assert activity["state"] == "Windcros"  # domain hidden by default
+    assert activity["state"] == "Windcros"
     assert activity["start"] == 1000
 
     settings.set("discord_show_domain", True)
     activity = build_activity(settings, "Example Domain", "https://example.com/path?secret=1", start_ts=1000.0)
-    assert activity["state"] == "example.com"  # domain only, never full URL/path
+    assert activity["state"] == "example.com"
 
 
 def test_title_can_be_hidden(tmp_path):
@@ -55,18 +55,16 @@ def test_newtab_mode(tmp_path):
 
 
 def test_manager_disabled_is_noop(tmp_path):
-    settings = make_settings(tmp_path)  # disabled
+    settings = make_settings(tmp_path)
     manager = DiscordRPCManager(settings)
-    manager.update_for_page("Example", "https://example.com")  # must not raise
+    manager.update_for_page("Example", "https://example.com")
     assert manager._presence is None
     manager.close()
 
 
 def test_manager_updates_without_error(tmp_path):
-    # Works whether or not a Discord client is present: with Discord running
-    # it connects and sends presence; without, it backoffs silently.
     settings = make_settings(tmp_path, discord_rpc_enabled=True)
     manager = DiscordRPCManager(settings)
-    manager.update_for_page("Example", "https://example.com")  # must not raise
+    manager.update_for_page("Example", "https://example.com")
     manager.close()
     assert manager._presence is None
