@@ -173,17 +173,25 @@ def test_tabbar_wheel_scrolls_and_active_visible():
     from windcros.tabbar import TabBar
 
     window = QWidget()
-    window.resize(420, 60)
+    window.resize(840, 60)
     bar = TabBar(window)
-    bar.setGeometry(0, 0, 420, 38)
-    items = [(f"Tab number {i}", QIcon()) for i in range(12)]
+    bar.setGeometry(0, 0, 840, 38)
+    items = [(f"Tab number {i}", QIcon()) for i in range(10)]
     bar.update_tabs(items, 0)
     window.show()
     app.processEvents()
     sb = bar._scroll.horizontalScrollBar()
     assert sb.maximum() == 0
-    assert bar._buttons[0].width() < 76
-    assert not bar._buttons[0]._close_btn.isVisible()
+    assert bar._buttons[0].width() < 118
+    assert bar._buttons[1]._title_label.text()
+    assert bar._buttons[0]._close_btn.isVisible()
+    assert not bar._buttons[1]._close_btn.isVisible()
+    bar._buttons[1]._hovered = True
+    bar._buttons[1]._apply_tab_layout()
+    assert bar._buttons[1]._close_btn.isVisible()
+    bar.setGeometry(0, 0, 420, 38)
+    window.resize(420, 60)
+    app.processEvents()
     items = [(f"Tab number {i}", QIcon()) for i in range(40)]
     bar.update_tabs(items, 39)
     app.processEvents()

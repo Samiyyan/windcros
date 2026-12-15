@@ -36,7 +36,7 @@ class TabButton(QPushButton):
         super().__init__(parent)
         self.index = index
         self.setObjectName("tabButton")
-        self.setMinimumWidth(24)
+        self.setMinimumWidth(44)
         self.setMaximumWidth(190)
         self.setFixedHeight(28)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -59,33 +59,55 @@ class TabButton(QPushButton):
         layout.addWidget(self._close_btn)
         self._dragging = False
         self._sig = None
+        self._hovered = False
+        self._tab_w = 190
+        self._active_tab = False
 
     def set_tab(self, title: str, icon: QIcon, active: bool, width: int = 190) -> None:
         self.setObjectName("tabButtonActive" if active else "tabButton")
         self.style().unpolish(self)
         self.style().polish(self)
-        show_close = width >= 76
-        show_title = width >= 44
-        self._close_btn.setVisible(show_close)
+        self._tab_w = width
+        self._active_tab = active
+        show_title = width >= 56
+        show_close = width >= 84 or active or self._hovered
         self._title_label.setVisible(show_title)
         if show_title:
-            avail = max(8, width - 40)
+            avail = max(8, width - 32 - (24 if show_close else 0))
             text = QFontMetrics(self._title_label.font()).elidedText(
                 title, Qt.TextElideMode.ElideRight, avail)
             self._title_label.setText(text)
         else:
             self._title_label.setText("")
         self._title_label.setToolTip(title)
+        self.setToolTip(title)
         self._close_btn.setIcon(QIcon(_close_pixmap()))
-        if show_title:
-            self._layout.setContentsMargins(7, 3, 3, 3)
-        else:
-            side = max(0, (width - 16) // 2)
-            self._layout.setContentsMargins(side, 3, 0, 3)
+        self._apply_tab_layout()
         if icon is not None and not icon.isNull():
             self._icon_label.setPixmap(icon.pixmap(16, 16))
         else:
             self._icon_label.setPixmap(_globe_pixmap())
+
+    def _apply_tab_layout(self) -> None:
+        show_title = self._tab_w >= 56
+        self._close_btn.setVisible(
+            self._tab_w >= 84 or self._active_tab or self._hovered)
+        if show_title:
+            self._layout.setContentsMargins(7, 3, 3, 3)
+            self._layout.setSpacing(6)
+        else:
+            self._layout.setContentsMargins(4, 3, 2, 3)
+            self._layout.setSpacing(4)
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self._apply_tab_layout()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self._apply_tab_layout()
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent):
         self._press_pos = event.pos()
@@ -235,7 +257,7 @@ class TabBar(QWidget):
         if avail <= 0:
             avail = max(200, self.width() - 44)
         per = (avail - 4 * (count - 1)) // count
-        return [max(24, min(190, per))] * count
+        return [max(44, min(190, per))] * count
 
     def _relayout_widths(self) -> None:
         if self._last_data is not None and self._buttons:
