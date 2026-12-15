@@ -1,6 +1,8 @@
 """WebEngine page/view: popups, certificate errors, custom context menu."""
 from __future__ import annotations
 
+import os
+
 from PyQt6.QtCore import QUrl, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWebEngineCore import QWebEnginePage
@@ -22,7 +24,7 @@ class BrowserPage(QWebEnginePage):
         # intercept main-frame navigations to them so Chromium never has
         # to pull the document through the scheme handler.
         if url.scheme() == "windcros":
-            if __import__("os").environ.get("WINDCROS_DEBUG"):
+            if os.environ.get("WINDCROS_DEBUG"):
                 print("acceptNavigationRequest:", url.toString(), flush=True)
             callback = getattr(self, "navigation_interceptor", None)
             if callback is not None:

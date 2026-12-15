@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import mimetypes
+import os
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -36,6 +38,12 @@ class Bridge(QObject):
     @pyqtSlot(str)
     def navigate(self, url: str) -> None:
         self._c.navigate_current(url)
+
+    @pyqtSlot(str)
+    def openInternal(self, url: str) -> None:
+        # Scheme-handler fallback bounce (see redirect_stub_html): load the
+        # real internal page via setHtml in the current tab.
+        self._c.open_internal(url)
 
     @pyqtSlot()
     def reloadPage(self) -> None:
@@ -194,6 +202,13 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
                 wallpaper_url = (assets / "wallpapers" / f"vector-{variant}.svg").as_uri()
             else:
                 wallpaper_url = (assets / "wallpapers" / f"{wallpaper_name}.svg").as_uri()
+            # Native GET search form when the template is a simple ?q= endpoint.
+            search_action, search_field = None, "q"
+            _prefix = (self._settings.search_template or "").split("{query}")[0]
+            _match = re.search(r"[?&]([\w-]+)=$", _prefix)
+            if _match:
+                search_field = _match.group(1)
+                search_action = _prefix[: _match.start()]
             html = page_templates.newtab_html(
                 shortcuts=self._settings.get("shortcuts", []),
                 bookmarks=self._db.bookmarks(),
@@ -205,6 +220,8 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
                 wallpaper_url=wallpaper_url,
                 theme_mode=self._settings.get("theme", "dark"),
                 wallpaper_is_light=wallpaper_is_light,
+                search_action=search_action,
+                search_field=search_field,
             )
         elif host == "history":
             html = page_templates.history_html(self._db.history(limit=500), theme)
@@ -232,17 +249,29 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
             html = page_templates.error_html(url_string, theme)
         return html
 
+    # Above this size a scheme-handler document reply stalls loadFinished
+    # in this Qt build (bug B3) — bounce through the bridge instead.
+    _STUB_THRESHOLD = 2048
+
     def requestStarted(self, job: QWebEngineUrlRequestJob) -> None:
         url = job.requestUrl()
-        if __import__("os").environ.get("WINDCROS_DEBUG"):
+        if os.environ.get("WINDCROS_DEBUG"):
             print("windcros request:", url.toString(), flush=True)
         host = (url.host() or "").lower()
         path = url.path().lstrip("/")
         if host == "assets":
             self._serve_asset(job, path)
             return
-        html = self.render_page(url.toString())
-        self._reply(job, "text/html", (html or "").encode("utf-8"))
+        if host == "bridge":
+            # Without a navigation interceptor (standalone views), a
+            # bridge bounce would otherwise render the error page and
+            # bounce again — terminate the chain with a tiny inert page.
+            self._reply(job, "text/html", b"<!DOCTYPE html><title>Windcros</title>")
+            return
+        html = self.render_page(url.toString()) or ""
+        if len(html.encode("utf-8")) > self._STUB_THRESHOLD:
+            html = page_templates.redirect_stub_html(url.toString())
+        self._reply(job, "text/html", html.encode("utf-8"))
 
     def _serve_asset(self, job, path: str) -> None:
         if path == "custom-wallpaper":
@@ -279,10 +308,10 @@ class InternalSchemeHandler(QWebEngineUrlSchemeHandler):
         QtWebEngine own/delete the job afterwards.
         """
         from PyQt6.QtCore import QByteArray, QBuffer, QIODevice
-        if __import__("os").environ.get("WINDCROS_DEBUG"):
+        if os.environ.get("WINDCROS_DEBUG"):
             print("replying", mime, len(data), flush=True)
         buffer = QBuffer(QByteArray(data), job)
         buffer.open(QIODevice.OpenModeFlag.ReadOnly)
         job.reply(QByteArray(mime.encode()), buffer)
-        if __import__("os").environ.get("WINDCROS_DEBUG"):
+        if os.environ.get("WINDCROS_DEBUG"):
             print("reply done", flush=True)

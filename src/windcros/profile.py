@@ -30,6 +30,14 @@ def make_profile(settings, download_manager, handler=None) -> QWebEngineProfile:
 
 def apply_page_settings(page, settings) -> None:
     s = page.settings()
+    # Keep the wrapper alive for the page's lifetime: letting it be
+    # garbage-collected can revert attributes in PyQt (observed live:
+    # JavascriptEnabled silently back on). Attaching it to the page
+    # object guarantees it lives exactly as long as the page.
+    try:
+        page._windcros_settings_ref = s
+    except Exception:
+        pass
     s.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
     s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, bool(settings.get("enable_javascript", True)))
     s.setAttribute(QWebEngineSettings.WebAttribute.AutoLoadImages, not bool(settings.get("block_images", False)))

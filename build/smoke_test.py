@@ -14,6 +14,11 @@ if os.environ.get("SMOKE_OFFSCREEN"):
 
 os.environ.setdefault("QTWEBENGINE_DISABLE_GPU", "1")
 
+# Opt-in throwaway profile: SMOKE_PROFILE_DIR=<dir> keeps smoke runs from
+# mutating the real user profile (register §J). Unset = real profile.
+if os.environ.get("SMOKE_PROFILE_DIR"):
+    os.environ["WINDCROS_DATA_DIR"] = os.environ["SMOKE_PROFILE_DIR"]
+
 from PyQt6.QtCore import QTimer
 
 from windcros.app import build_services, create_app
@@ -64,10 +69,27 @@ def main() -> int:
             tab.view.grab().save(str(out.parent / "view.png"))
             print("Screenshot:", out, flush=True)
             print("History rows:", len(window.db.history()), flush=True)
+            print("theme setting now:", settings.get("theme"), "| version:", __import__("windcros").__version__, flush=True)
             window.close()
             app.exit(0)
 
         QTimer.singleShot(2000, finish)
+
+    click_theme = os.environ.get("SMOKE_CLICK_THEME", "")
+    if click_theme:
+        def _click():
+            tab = window._current_tab()
+            print(f"CLICK theme -> {click_theme} (before: {settings.get('theme')})", flush=True)
+            tab.view.page().runJavaScript(f"pickTheme('{click_theme}')", lambda r: print("pickTheme result:", r, flush=True))
+        QTimer.singleShot(4000, _click)
+
+    if os.environ.get("SMOKE_CLICK_URL"):
+        def _goto():
+            tab = window._current_tab()
+            print(f"CLICK url -> {os.environ['SMOKE_CLICK_URL']}", flush=True)
+            tab.view.page().runJavaScript(
+                f"location.href = '{os.environ['SMOKE_CLICK_URL']}'", lambda r: None)
+        QTimer.singleShot(4000, _goto)
 
     QTimer.singleShot(6000, snap)
     return app.exec()

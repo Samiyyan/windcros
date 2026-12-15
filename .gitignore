@@ -9,3 +9,5 @@ build/smoke/
 *.egg-info/
 release-body.md
 build/appimagetool
+version_info.txt
+build/_*.js

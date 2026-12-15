@@ -39,6 +39,14 @@ class Database:
         self._conn = sqlite3.connect(str(self._path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
+            # WAL + NORMAL sync: history/download writes happen on the UI
+            # thread (every page load, every download-progress tick);
+            # the default rollback journal + FULL sync fsyncs per commit
+            # and was a steady source of UI stutter. WAL is safe here
+            # (single process) and commits become near-free.
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA synchronous=NORMAL")
+            self._conn.execute("PRAGMA temp_store=MEMORY")
             self._conn.executescript(SCHEMA)
             self._conn.commit()
 
@@ -129,6 +137,12 @@ class Database:
                 "UPDATE downloads SET received_bytes=?, total_bytes=?, state=? WHERE id=?",
                 (received, total, state, download_id))
             self._conn.commit()
+
+    def active_download_count(self) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) FROM downloads WHERE state IN ('in_progress','paused')").fetchone()
+            return int(row[0]) if row else 0
 
     def downloads(self, limit: int = 200) -> list[dict]:
         with self._lock:

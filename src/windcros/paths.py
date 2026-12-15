@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -31,15 +32,32 @@ def resource_path(*parts: str) -> Path:
     return candidates[0]
 
 
-def assets_dir() -> Path:
+@lru_cache(maxsize=1)
+def _assets_dir_cached() -> Path:
     for candidate in (resource_path("assets"), _project_root() / "assets"):
         if candidate.is_dir():
             return candidate
     return _project_root() / "assets"
 
 
+def assets_dir() -> Path:
+    # Cached: internal-page rendering (every reload/tab) used to stat
+    # several candidate paths per call.
+    return _assets_dir_cached()
+
+
 def app_data_dir() -> Path:
-    """Per-user writable data directory (browser profile, DB, settings)."""
+    """Per-user writable data directory (browser profile, DB, settings).
+
+    WINDCROS_DATA_DIR overrides the location — smoke scripts/tests use it
+    to run against a throwaway profile instead of mutating the real one
+    (register §J).
+    """
+    override = os.environ.get("WINDCROS_DATA_DIR")
+    if override:
+        path = Path(override)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
     elif sys.platform == "darwin":

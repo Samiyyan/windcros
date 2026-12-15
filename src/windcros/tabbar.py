@@ -8,6 +8,25 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QSize
 
 from . import icons
 
+# Shared pixmaps: set_tab() used to re-render these SVGs for every tab on
+# every rebuild.
+_CLOSE_PIXMAP = None
+_GLOBE_PIXMAP = None
+
+
+def _close_pixmap():
+    global _CLOSE_PIXMAP
+    if _CLOSE_PIXMAP is None:
+        _CLOSE_PIXMAP = icons.icon("close", "#8b95b0", 12).pixmap(12, 12)
+    return _CLOSE_PIXMAP
+
+
+def _globe_pixmap():
+    global _GLOBE_PIXMAP
+    if _GLOBE_PIXMAP is None:
+        _GLOBE_PIXMAP = icons.icon("globe", "#8b95b0", 16).pixmap(16, 16)
+    return _GLOBE_PIXMAP
+
 
 class TabButton(QPushButton):
     close_requested = pyqtSignal()
@@ -40,6 +59,7 @@ class TabButton(QPushButton):
         layout.addWidget(self._title_label, 1)
         layout.addWidget(self._close_btn)
         self._dragging = False
+        self._sig = None
 
     def set_tab(self, title: str, icon: QIcon, active: bool) -> None:
         self.setObjectName("tabButtonActive" if active else "tabButton")
@@ -47,11 +67,11 @@ class TabButton(QPushButton):
         self.style().polish(self)
         self._title_label.setText(title)
         self._title_label.setToolTip(title)
-        self._close_btn.setIcon(icons.icon("close", "#8b95b0", 12))
+        self._close_btn.setIcon(QIcon(_close_pixmap()))
         if icon is not None and not icon.isNull():
             self._icon_label.setPixmap(icon.pixmap(16, 16))
         else:
-            self._icon_label.setPixmap(icons.icon("globe", "#8b95b0", 16).pixmap(16, 16))
+            self._icon_label.setPixmap(_globe_pixmap())
 
     def mousePressEvent(self, event: QMouseEvent):
         self._press_pos = event.pos()
@@ -145,34 +165,45 @@ class TabBar(QWidget):
         self._new_btn.setText("")
 
     def rebuild(self, titles_icons, active: int) -> None:
-        # Remove old buttons from the layout and delete them immediately.
-        # (deleteLater() leaves visible "zombie" buttons until the event
-        # loop processes deferred deletions, which corrupts rapid rebuilds.)
-        while self._tabs_layout.count() > 1:
-            item = self._tabs_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                if __import__("os").environ.get("WINDCROS_DEBUG"):
-                    print("rebuild: deleting old tab button", flush=True)
-                widget.hide()
-                widget.setParent(None)
-                sip.delete(widget)
-                if __import__("os").environ.get("WINDCROS_DEBUG"):
-                    print("rebuild: deleted", flush=True)
-        self._buttons = []
+        self.update_tabs(titles_icons, active)
+
+    def update_tabs(self, titles_icons, active: int) -> None:
+        """Sync tab buttons with the model, reusing existing widgets.
+
+        The old rebuild destroyed and recreated every TabButton on any
+        visible change — on chatty pages (title/favicon churn) that was
+        constant widget churn on the UI thread. Now buttons are created
+        or deleted only when the tab count changes, signal handlers read
+        the button's *current* index, and set_tab() runs only for
+        buttons whose (title, active, icon) actually changed.
+        """
+        while len(self._buttons) > len(titles_icons):
+            btn = self._buttons.pop()
+            self._tabs_layout.removeWidget(btn)
+            btn.hide()
+            btn.setParent(None)
+            sip.delete(btn)
         for i, (title, icon) in enumerate(titles_icons):
-            btn = TabButton(i, self._container)
-            btn.set_tab(title, icon, i == active)
-            btn.clicked.connect(lambda _checked=False, idx=i: self.tab_selected.emit(idx))
-            btn.close_requested.connect(lambda idx=i: self.tab_closed.emit(idx))
-            btn.middle_clicked.connect(lambda idx=i: self.tab_closed.emit(idx))
-            btn.context_requested.connect(lambda pos, idx=i: self.tab_context.emit(idx, pos))
-            btn.drag_started.connect(lambda idx=i: self.tab_selected.emit(idx))
-            self._tabs_layout.insertWidget(self._tabs_layout.count() - 1, btn)
-            self._buttons.append(btn)
-        if __import__("os").environ.get("WINDCROS_DEBUG"):
-            print("rebuild: done", flush=True)
-        for btn in self._buttons:
+            if i < len(self._buttons):
+                btn = self._buttons[i]
+            else:
+                btn = TabButton(i, self._container)
+                btn.clicked.connect(lambda _checked=False, b=btn: self.tab_selected.emit(b.index))
+                btn.close_requested.connect(lambda b=btn: self.tab_closed.emit(b.index))
+                btn.middle_clicked.connect(lambda b=btn: self.tab_closed.emit(b.index))
+                btn.context_requested.connect(lambda pos, b=btn: self.tab_context.emit(b.index, pos))
+                btn.drag_started.connect(lambda b=btn: self.tab_selected.emit(b.index))
+                self._tabs_layout.insertWidget(self._tabs_layout.count() - 1, btn)
+                self._buttons.append(btn)
+            btn.index = i
+            try:
+                icon_key = icon.cacheKey() if icon is not None and not icon.isNull() else 0
+            except Exception:
+                icon_key = 0
+            sig = (title, i == active, icon_key)
+            if btn._sig != sig:
+                btn._sig = sig
+                btn.set_tab(title, icon, i == active)
             btn.setVisible(True)
 
     def dragEnterEvent(self, event):

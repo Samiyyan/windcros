@@ -18,8 +18,10 @@ from PyQt6.QtWidgets import (QApplication, QCompleter, QFileDialog, QHBoxLayout,
 from . import __version__, icons, updater
 from .update_checker import UpdateChecker
 from .dialogs import AboutDialog, ClearDataDialog, ShortcutsDialog, certificate_dialog, confirm
-from .pages import error_html
+from .pages import WALLPAPERS, error_html
 from .paths import assets_dir
+from .browser_view import BrowserView
+from .profile import apply_page_settings
 from .tab import BrowserTab
 from .tabbar import TabBar
 from .theme import PALETTES, resolve_theme, stylesheet
@@ -42,7 +44,14 @@ STORAGE_HOOK_SCRIPT = """
       try {
         var orig = store.setItem;
         store.setItem = function (k, v) {
-          try { window.__windcrosStorageEvents.push({op: 'setItem', store: label, key: String(k), value: String(v)}); } catch (e) {}
+          // Metadata only (key + length): copying full values into the
+          // poll queue made chatty/heavy pages allocate heavily and
+          // shipped big arrays over runJavaScript every 10s.
+          try {
+            var q = window.__windcrosStorageEvents;
+            q.push({op: 'setItem', store: label, key: String(k), size: String(v).length});
+            if (q.length > 50) q.splice(0, q.length - 50);
+          } catch (e) {}
           return orig.call(store, k, v);
         };
       } catch (e) {}
@@ -81,6 +90,10 @@ class MainWindow(QMainWindow):
         self._tracked_icon_buttons: list[tuple] = []
         self._updating_address = False
         self._showing_error: set[int] = set()
+        self._popup_windows: set = set()
+        self._completer_dirty = True
+        self._bookmarked_urls: set | None = None
+        self._overlay_scheduled = False
         self._session_timer = QTimer(self)
         self._session_timer.setSingleShot(True)
         self._session_timer.timeout.connect(self._save_session)
@@ -352,7 +365,10 @@ class MainWindow(QMainWindow):
                 btn.setIcon(icons.icon(attr.replace("_find_", "").replace("_btn", ""),
                                        self.chrome_icon_color(), 16))
         self._refresh_tab_bar()
-        self.refresh_bookmarks_bar()
+        # Bookmark buttons are coloured purely by stylesheet objectName —
+        # a theme change needs no rebuild (that also re-queried the DB
+        # and churned widgets). Visibility may follow the setting.
+        self._bookmarks_bar.setVisible(bool(self.settings.get("show_bookmarks_bar")))
         self._update_toolbar_state()
 
     def apply_theme_mode(self, mode: str) -> None:
@@ -368,7 +384,9 @@ class MainWindow(QMainWindow):
         self._toast(f"Theme: {mode.title()}")
 
     def apply_wallpaper(self, name: str) -> None:
-        if name not in ("sunset", "ocean", "forest", "aurora", "gradient"):
+        # WALLPAPERS includes "vector" — the previous hard-coded list
+        # omitted it, so picking the Vector wallpaper silently did nothing.
+        if name not in WALLPAPERS:
             return
         self.settings.update({"wallpaper": name, "custom_wallpaper": ""})
         tab = self._current_tab()
@@ -408,7 +426,7 @@ class MainWindow(QMainWindow):
         tab = BrowserTab(self.profile, self.settings, self.bridge, self._stack,
                          internal_html_factory=self.services.handler.render_page)
         tab.view._owner = self
-        tab.view.browser_page.popup_handler = lambda _wt, _tab=tab: self._popup_page()
+        tab.view.browser_page.popup_handler = lambda wt, _tab=tab: self._popup_page(wt)
 
         def _intercept_nav(url_str, _tab=tab):
             import time
@@ -419,7 +437,9 @@ class MainWindow(QMainWindow):
             last_url, last_ts = _tab._last_internal_load
             if url_str == last_url and time.time() - last_ts < 1.0:
                 return  # our own setHtml() navigation — ignore
-            _tab.load(url_str)
+            # Defer the load out of the navigation-policy callback:
+            # calling setHtml synchronously here stalls/crashes clicks.
+            QTimer.singleShot(0, lambda u=url_str, _t=_tab: _t.load(u))
 
         tab.view.browser_page.navigation_interceptor = _intercept_nav
         tab.view.browser_page.certificate_decision = self._certificate_decision
@@ -446,9 +466,77 @@ class MainWindow(QMainWindow):
         self._schedule_session_save()
         return tab
 
-    def _popup_page(self):
+    def _popup_page(self, window_type=None):
+        """createWindow() target.
+
+        Real popup windows (window.open with features, type
+        WebBrowserWindow) get a true top-level popup window (register
+        §K6); tab-type popups (target=_blank links) open as tabs, which
+        is what users expect from those.
+        """
+        from PyQt6.QtWebEngineCore import QWebEnginePage
+        if window_type == QWebEnginePage.WebWindowType.WebBrowserWindow:
+            return self._open_popup_window()
         tab = self.add_tab("windcros://newtab", activate=True)
         return tab.view.page()
+
+    def _open_popup_window(self):
+        from PyQt6.QtWidgets import QVBoxLayout as _VLayout
+        container = QWidget(self)
+        container.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        container.setWindowTitle("Windcros")
+        container.resize(960, 680)
+        layout = _VLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        view = BrowserView(self.profile, container)
+        apply_page_settings(view.page(), self.settings)
+        view._owner = self
+        layout.addWidget(view)
+        self._wire_popup_view(view, container)
+        self._popup_windows.add(container)
+        container.destroyed.connect(
+            lambda *_a, c=container: self._popup_windows.discard(c))
+        container.show()
+        container.activateWindow()
+        view.setFocus()
+        return view.page()
+
+    def _wire_popup_view(self, view, container) -> None:
+        """Give a standalone popup view the same page behaviour as tabs
+        (internal-page setHtml delivery, bridge actions, cert dialog,
+        recursive popups, window.close())."""
+        state = {"last": ("", 0.0)}
+
+        def _load(url_str):
+            if is_internal(url_str):
+                html = self.services.handler.render_page(url_str)
+                if html is not None:
+                    import time
+                    state["last"] = (url_str, time.time())
+                    view.setHtml(html, QUrl(url_str))
+                    return
+            view.setUrl(QUrl(url_str))
+
+        def _intercept(url_str):
+            import time
+            from urllib.parse import urlparse
+            if urlparse(url_str).hostname == "bridge":
+                self._handle_bridge_action(url_str, None)
+                return
+            last_url, last_ts = state["last"]
+            if url_str == last_url and time.time() - last_ts < 1.0:
+                return
+            QTimer.singleShot(0, lambda u=url_str: _load(u))
+
+        page = view.browser_page
+        page.navigation_interceptor = _intercept
+        page.certificate_decision = self._certificate_decision
+        page.popup_handler = lambda wt: self._popup_page(wt)
+        page.windowCloseRequested.connect(container.close)
+        view.open_in_new_tab_requested.connect(
+            lambda u: self.add_tab(normalize_input(u, self.settings.search_template)
+                                   if not u.startswith("view-source:") else u))
 
     def switch_tab(self, index: int) -> None:
         if 0 <= index < self._stack.count():
@@ -491,10 +579,25 @@ class MainWindow(QMainWindow):
         self._schedule_session_save()
 
     def _refresh_tab_bar(self) -> None:
+        # Rebuilding tab buttons on every title/url/icon signal is costly
+        # on chatty pages (YouTube fires these constantly) — skip when
+        # nothing visible actually changed.
+        current = self._stack.currentIndex()
+        sig = []
+        for i, tab in enumerate(self._tabs):
+            try:
+                key = tab.icon.cacheKey() if not tab.icon.isNull() else 0
+            except Exception:
+                key = 0
+            sig.append((tab.title, i == current, key))
+        sig_t = tuple(sig)
+        if getattr(self, "_tabbar_sig", None) == sig_t:
+            return
+        self._tabbar_sig = sig_t
         if __import__("os").environ.get("WINDCROS_DEBUG"):
             print("refresh tab bar, tabs:", self.tab_count(), flush=True)
         data = [(t.title, t.icon) for t in self._tabs]
-        self.tab_bar.rebuild(data, self._stack.currentIndex())
+        self.tab_bar.update_tabs(data, current)
 
     def _tab_context_menu(self, index: int, pos) -> None:
         from PyQt6.QtWidgets import QMenu
@@ -571,9 +674,16 @@ class MainWindow(QMainWindow):
         self._update_star()
         self._updating_address = False
 
+    def _is_bookmarked(self, url: str) -> bool:
+        # Cached URL set: _sync_address runs on every URL change (SPA
+        # navigations included) and used to hit SQLite each time.
+        if self._bookmarked_urls is None:
+            self._bookmarked_urls = {b["url"] for b in self.db.bookmarks()}
+        return url in self._bookmarked_urls
+
     def _update_star(self) -> None:
         tab = self._current_tab()
-        bookmarked = tab is not None and self.db.is_bookmarked(tab.url)
+        bookmarked = tab is not None and self._is_bookmarked(tab.url)
         self._star_action.setIcon(icons.icon("star", "#ffd60a" if bookmarked else "#9aa3c7", 16, filled=bookmarked))
 
     def _update_toolbar_state(self) -> None:
@@ -596,18 +706,20 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Windcros page", f"{url}\n\nThis is a built-in Windcros page.")
             return
         secure = "Secure HTTPS connection" if url.startswith("https://") else "Not encrypted (HTTP)"
-        bookmarked = "Bookmarked ✓" if self.db.is_bookmarked(url) else "Not bookmarked yet (Ctrl+D)"
+        bookmarked = "Bookmarked ✓" if self._is_bookmarked(url) else "Not bookmarked yet (Ctrl+D)"
         QMessageBox.information(self, "Site information",
                                 f"{url}\n\nDomain: {domain_of(url) or '—'}\n{secure}\n{bookmarked}")
 
     def _refresh_completer(self) -> None:
+        # Lazy: history changes mark the model dirty; the (relatively
+        # expensive) rebuild happens here — on address-bar focus — not
+        # after every page load. Dedup via dict.fromkeys (was O(n²)).
+        if not self._completer_dirty:
+            return
         entries = [r["url"] for r in self.db.history(limit=300)]
         entries += [b["url"] for b in self.db.bookmarks()]
-        seen: list[str] = []
-        for e in entries:
-            if e not in seen:
-                seen.append(e)
-        self._completer_model.setStringList(seen)
+        self._completer_model.setStringList(list(dict.fromkeys(entries)))
+        self._completer_dirty = False
 
     # -------------------------------------------------------------- tab events
     def _on_tab_changed(self, tab: BrowserTab) -> None:
@@ -640,7 +752,7 @@ class MainWindow(QMainWindow):
                         tab.view.page().runJavaScript(STORAGE_HOOK_SCRIPT, lambda _r: None)
                     except Exception:
                         pass  # storage watching must never break page loads
-                self._refresh_completer()
+                self._completer_dirty = True
             if tab is self._current_tab():
                 self._sync_address(tab.url)
         else:
@@ -657,6 +769,8 @@ class MainWindow(QMainWindow):
             self._toast("Only web pages can be bookmarked")
             return
         added = self.db.toggle_bookmark(tab.url, tab.title)
+        if self._bookmarked_urls is not None:
+            (self._bookmarked_urls.add if added else self._bookmarked_urls.discard)(tab.url)
         self._update_star()
         self.refresh_bookmarks_bar()
         self._toast("Bookmarked ✓" if added else "Bookmark removed")
@@ -694,10 +808,12 @@ class MainWindow(QMainWindow):
 
     def clear_history(self) -> None:
         self.db.clear_history()
+        self._completer_dirty = True
         self._refresh_completer()
 
     def delete_bookmark(self, bookmark_id: int) -> None:
         self.db.delete_bookmark(bookmark_id)
+        self._bookmarked_urls = None
         self._update_star()
         self.refresh_bookmarks_bar()
 
@@ -821,10 +937,18 @@ class MainWindow(QMainWindow):
     def clear_browsing_data_full(self) -> None:
         self.db.clear_all_browsing_data()
         self._clear_profile_site_data()
+        self._bookmarked_urls = None
+        self._completer_dirty = True
         self._refresh_completer()
         self._toast("Browsing data cleared")
 
-    def _handle_bridge_action(self, url_str: str, tab: BrowserTab) -> None:
+    def open_internal(self, url: str) -> None:
+        """Load an internal page into the current tab (scheme-handler bounce)."""
+        tab = self._current_tab()
+        if tab is not None and is_internal(url):
+            tab.load(url)
+
+    def _handle_bridge_action(self, url_str: str, tab: BrowserTab | None) -> None:
         """Dispatch windcros://bridge/<action>?a0=..&a1=.. calls from page JS."""
         import inspect
         from urllib.parse import parse_qs, urlparse
@@ -832,7 +956,9 @@ class MainWindow(QMainWindow):
         parsed = urlparse(url_str)
         action = parsed.path.strip("/")
         raw = parse_qs(parsed.query)
-        values = [raw.get(f"a{i}", [""])[0] for i in range(4) if f"a{i}" in raw]
+        # LAST value per key: checkbox forms send a1=false (hidden) then
+        # a1=true (the checkbox) — the checkbox must win when present.
+        values = [raw.get(f"a{i}", [""])[-1] for i in range(4) if f"a{i}" in raw]
         debug = __import__("os").environ.get("WINDCROS_DEBUG")
         if debug:
             print("bridge action:", action, values, flush=True)
@@ -884,8 +1010,9 @@ class MainWindow(QMainWindow):
                 return
             if action in ("deleteHistory", "clearHistory", "deleteBookmark",
                           "deleteDownload", "clearDownloads", "chooseWallpaper",
-                          "browseDownloadDir", "clearBrowsingData"):
-                if tab is self._current_tab() and is_internal(tab.url):
+                          "browseDownloadDir", "clearBrowsingData", "addShortcut",
+                          "pauseDownload", "resumeDownload", "cancelDownload"):
+                if tab is not None and tab is self._current_tab() and is_internal(tab.url):
                     tab.reload()
 
         QTimer.singleShot(0, _execute)
@@ -1059,7 +1186,10 @@ class MainWindow(QMainWindow):
                 dest.mkdir(parents=True, exist_ok=True)
                 with tarfile.open(path) as archive:
                     archive.extractall(dest, filter="data")
-                open_path(dest / "Windcros")
+                # Portable tarball layout is -C dist Windcros (see
+                # build/build_linux.sh): the executable is Windcros/Windcros.
+                exe = dest / "Windcros" / "Windcros"
+                open_path(exe if exe.exists() else dest / "Windcros")
                 _fail("Extracted the new build — run Windcros/Windcros from that folder.")
                 return
             if sys.platform == "darwin" and asset_name.endswith(".zip"):
@@ -1078,15 +1208,20 @@ class MainWindow(QMainWindow):
                 exe = Path(sys.executable).resolve()
                 bundle = exe.parents[2] if len(exe.parents) > 2 else None
                 if bundle is not None and bundle.suffix == ".app" and bundle.resolve() != new_app.resolve():
+                    # Move the running bundle ASIDE first (the old code
+                    # moved it onto itself, copytree then failed, and the
+                    # recovery path deleted the user's app). Only delete
+                    # the backup after the new bundle is in place.
                     backup = Path(tempfile.gettempdir()) / "Windcros-backup.app"
                     shutil.rmtree(backup, ignore_errors=True)
-                    shutil.move(str(bundle), str(bundle))
+                    shutil.move(str(bundle), str(backup))
                     try:
                         shutil.copytree(new_app, bundle)
                     except Exception:
                         shutil.rmtree(bundle, ignore_errors=True)
                         shutil.move(str(backup), str(bundle))
                         raise
+                    shutil.rmtree(backup, ignore_errors=True)
                     subprocess.Popen(["open", str(bundle)])
                     QApplication.quit()
                     return
@@ -1154,6 +1289,8 @@ class MainWindow(QMainWindow):
         live_ids = {id(tab) for tab in self._tabs}
         self._hooked_tab_ids.intersection_update(live_ids)
         for tab in self._tabs:
+            if tab.is_loading():
+                continue  # mid-navigation: hook/poll would race the new page
             if id(tab) in self._hooked_tab_ids and tab.url.startswith(("http://", "https://")):
                 try:
                     tab.view.page().runJavaScript(
@@ -1175,7 +1312,7 @@ class MainWindow(QMainWindow):
                 "origin": origin,
                 "store": str(ev.get("store", "local storage")),
                 "key": str(ev.get("key", ""))[:120],
-                "size": len(str(ev.get("value", ""))) * 2,
+                "size": int(ev.get("size") or len(str(ev.get("value", "")))) * 2,
                 "op": str(ev.get("op", "setItem")),
                 "when": _time.strftime("%H:%M:%S"),
             }
@@ -1378,6 +1515,8 @@ class MainWindow(QMainWindow):
             self.db.clear_downloads()
         if opts.get("cookies_cache"):
             self._clear_profile_site_data()
+        self._bookmarked_urls = None
+        self._completer_dirty = True
         self._refresh_completer()
         self._update_star()
         self._toast("Selected browsing data cleared")
@@ -1451,9 +1590,10 @@ class MainWindow(QMainWindow):
         if tab is not self._current_tab() or not url:
             self._link_label.hide()
             return
+        if self._link_label.text() == url:
+            return  # hover signals repeat; avoid relayout churn
         self._link_label.setText(url)
-        self._link_label.adjustSize()
-        self._place_overlays()
+        self._schedule_place_overlays()
 
     def _toast(self, text: str) -> None:
         self._toast_label.setText(text)
@@ -1522,16 +1662,38 @@ class MainWindow(QMainWindow):
             self.showMaximized()
         self._apply_stylesheet()
 
+    def _schedule_place_overlays(self) -> None:
+        # resizeEvent fires per-pixel while dragging; coalesce the
+        # adjustSize()/move() work to once per event-loop turn.
+        if self._overlay_scheduled:
+            return
+        self._overlay_scheduled = True
+
+        def _run():
+            self._overlay_scheduled = False
+            try:
+                self._place_overlays()
+            except RuntimeError:
+                pass  # window deleted between schedule and execution
+
+        QTimer.singleShot(0, _run)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._place_overlays()
+        self._schedule_place_overlays()
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._place_overlays()
+        self._schedule_place_overlays()
 
     def closeEvent(self, event):
         self._save_session()
+        for popup in list(self._popup_windows):
+            try:
+                popup.close()
+            except RuntimeError:
+                pass
+        self._popup_windows.clear()
         super().closeEvent(event)
 
 

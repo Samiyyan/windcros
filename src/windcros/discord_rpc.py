@@ -169,6 +169,11 @@ class DiscordRPCManager:
             self._cond.notify()
 
     def update(self, activity: dict | None) -> None:
+        # Disabled/no-op case: don't wake the worker thread on every tab
+        # or title change just to disconnect a connection that never
+        # existed (this runs on the UI thread's hot paths).
+        if activity is None and self._presence is None and self._pending == "__UNSET__":
+            return
         self._enqueue(activity)
 
     def update_for_page(self, title: str, url: str) -> None:

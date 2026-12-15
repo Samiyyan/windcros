@@ -5,6 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 os.environ.setdefault("QTWEBENGINE_DISABLE_GPU", "1")
+if os.environ.get("SMOKE_PROFILE_DIR"):
+    os.environ["WINDCROS_DATA_DIR"] = os.environ["SMOKE_PROFILE_DIR"]
 
 from PyQt6.QtCore import QTimer
 

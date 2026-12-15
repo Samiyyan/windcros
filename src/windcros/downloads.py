@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QUrl, pyqtSignal
@@ -34,6 +35,7 @@ class DownloadManager(QObject):
         self._db = db
         self._settings = settings
         self._requests: dict[int, QWebEngineDownloadRequest] = {}  # db id -> request
+        self._progress_last_write: dict[int, float] = {}
         self.ask_callback = None  # callable(filename, dir) -> path | None, set by MainWindow
 
     # -- incoming downloads ----------------------------------------------
@@ -58,6 +60,14 @@ class DownloadManager(QObject):
         request.accept()
 
         def on_progress(received: int, total_: int, _id=db_id):
+            # downloadProgress fires many times a second; writing the DB
+            # and emitting `changed` (full tray rebuild) per tick stalled
+            # the UI during downloads. Throttle to ~4 updates/sec —
+            # state changes (pause/complete/cancel) still write instantly.
+            now = time.monotonic()
+            if now - self._progress_last_write.get(_id, 0.0) < 0.25:
+                return
+            self._progress_last_write[_id] = now
             self._db.update_download(_id, int(received), int(total_), "in_progress")
             self.changed.emit()
 
@@ -78,7 +88,9 @@ class DownloadManager(QObject):
 
         request.downloadProgress.connect(on_progress)
         request.stateChanged.connect(on_state)
-        request.finished.connect(lambda _id=db_id: (self._requests.pop(_id, None), self.changed.emit()))
+        request.finished.connect(lambda _id=db_id: (self._requests.pop(_id, None),
+                                                    self._progress_last_write.pop(_id, None),
+                                                    self.changed.emit()))
         self.started.emit(target.name)
         self.changed.emit()
 
@@ -127,7 +139,7 @@ class DownloadManager(QObject):
         return self._db.downloads()
 
     def active_count(self) -> int:
-        return sum(1 for r in self._db.downloads() if r["state"] in ("in_progress", "paused"))
+        return self._db.active_download_count()
 
     # -- opening ------------------------------------------------------------
     def open_file(self, db_id: int) -> None:

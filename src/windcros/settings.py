@@ -33,8 +33,10 @@ DEFAULTS: dict = {
     "wallpaper": "vector",  # vector (follows theme) | gradient | sunset|ocean|forest|aurora
     "custom_wallpaper": "",
     "_wallpaper_vector_migrated": False,
+    "_wallpaper_vector_migrated_v2": False,
+    "_gpu_default_migrated_v3": False,
     "show_bookmarks_bar": False,
-    "disable_gpu": False,
+    "disable_gpu": True,
     "block_third_party_cookies": False,
     "enable_javascript": True,
     "hardware_acceleration": True,
@@ -67,6 +69,7 @@ class Settings:
         self._path = Path(path) if path else config_dir() / "settings.json"
         self._lock = threading.RLock()
         self._data: dict = deepcopy(DEFAULTS)
+        self._download_dir_cache: Path | None = None
         self.load()
 
     @property
@@ -82,12 +85,24 @@ class Settings:
                         merged = deepcopy(DEFAULTS)
                         merged.update(stored)
                         self._data = merged
-                        # One-time migration: installs from before the Vector
-                        # default keep showing it instead of the old photo.
+                        # One-time migrations: installs from before the Vector
+                        # default keep showing it instead of the old photo/
+                        # gradient defaults. v2 uses a fresh flag because v1
+                        # already ran (and was overwritten) on some installs.
                         if not self._data.get("_wallpaper_vector_migrated"):
                             if self._data.get("wallpaper") in ("sunset", "gradient"):
                                 self._data["wallpaper"] = "vector"
                             self._data["_wallpaper_vector_migrated"] = True
+                        if not self._data.get("_wallpaper_vector_migrated_v2"):
+                            if self._data.get("wallpaper") in ("sunset", "gradient"):
+                                self._data["wallpaper"] = "vector"
+                            self._data["_wallpaper_vector_migrated_v2"] = True
+                        # GPU acceleration off by default: Chromium's GPU
+                        # process crash-loops on virtualized/old drivers
+                        # ("Failed to create GLES3 context"), eating CPU.
+                        if not self._data.get("_gpu_default_migrated_v3"):
+                            self._data["disable_gpu"] = True
+                            self._data["_gpu_default_migrated_v3"] = True
                 except (OSError, ValueError):
                     pass  # corrupt settings fall back to defaults, never crash
 
@@ -108,18 +123,27 @@ class Settings:
     def set(self, key: str, value) -> None:
         with self._lock:
             self._data[key] = value
+            if key == "download_dir":
+                self._download_dir_cache = None
         self.save()
 
     def update(self, values: dict) -> None:
         with self._lock:
             self._data.update(values)
+            if "download_dir" in values:
+                self._download_dir_cache = None
         self.save()
 
     @property
     def download_dir(self) -> Path:
+        # Cached: this is consulted for every download request and used to
+        # mkdir() on each access.
+        if self._download_dir_cache is not None:
+            return self._download_dir_cache
         raw = self.get("download_dir") or ""
         path = Path(raw) if raw else default_download_dir()
         path.mkdir(parents=True, exist_ok=True)
+        self._download_dir_cache = path
         return path
 
     @property

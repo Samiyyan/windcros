@@ -17,7 +17,9 @@ from .main_window import MainWindow, system_is_dark
 from .paths import app_data_dir
 from .profile import make_profile
 from .settings import Settings
+from .single_instance import SingleInstance
 from .theme import resolve_theme
+from .url_utils import normalize_input
 
 
 class AppServices:
@@ -76,8 +78,38 @@ def run(argv=None) -> int:
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
 
     app = create_app(argv[:1])
-    services = build_services(preliminary_settings)
     windows: list[MainWindow] = []
+
+    def _activate_from_second_launch(urls: list[str]) -> None:
+        if not windows:
+            return
+        target = windows[0]
+        if target.isMinimized():
+            target.showNormal()
+        else:
+            target.show()
+        target.raise_()
+        target.activateWindow()
+        for i, url in enumerate(urls):
+            normalized = normalize_input(url, preliminary_settings.search_template)
+            if i == 0:
+                target.navigate_current(normalized)
+            else:
+                target.add_tab(normalized)
+
+    # Single instance: a second launch forwards its URLs to the running
+    # instance and exits, instead of fighting over the profile cache lock
+    # (register §K2). WINDCROS_ALLOW_MULTIPLE=1 bypasses (smoke tests).
+    instance = None
+    if os.environ.get("WINDCROS_ALLOW_MULTIPLE") != "1":
+        instance = SingleInstance(app_data_dir())
+        if not instance.try_become_primary(_activate_from_second_launch):
+            initial = [a for a in argv[1:] if not a.startswith("-")]
+            instance.notify_primary(initial)
+            instance.release()
+            return 0
+
+    services = build_services(preliminary_settings)
 
     def new_window(url: str = "windcros://newtab") -> MainWindow:
         window = MainWindow(services, initial_urls=[url])
@@ -92,18 +124,30 @@ def run(argv=None) -> int:
     first.show()
     exit_code = app.exec()
     # Tear windows down in order so QtWebEngine pages/profiles are destroyed
-    # before interpreter shutdown (avoids exit-time crashes in Chromium).
-    for window in windows:
+    # before interpreter shutdown. deleteLater() alone leaves pages alive
+    # when the profile is released ("Release of profile requested but
+    # WebEnginePage still not deleted") — delete windows synchronously,
+    # flush deferred deletions, only then release the profile.
+    from PyQt6 import sip
+    for window in list(windows):
         try:
             window.close()
-            window.deleteLater()
+            sip.delete(window)
         except RuntimeError:
             pass
-    app.sendPostedEvents(None, 0)
+    windows.clear()
+    app.processEvents()
+    try:
+        sip.delete(services.profile)
+    except Exception:
+        pass
+    app.processEvents()
     try:
         services.discord_rpc.close()
     except Exception:
         pass
+    if instance is not None:
+        instance.release()
     return exit_code
 
 
