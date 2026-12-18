@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/windcros/windcros/releases/latest"><img src="https://img.shields.io/github/v/release/windcros/windcros?display_name=tag&style=flat&color=4f46e5" alt="Latest release"></a>
+  <a href="https://github.com/Samiyyan/windcros/releases/latest"><img src="https://img.shields.io/github/v/release/windcros/windcros?display_name=tag&style=flat&color=4f46e5" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb?style=flat" alt="MIT License"></a>
-  <a href="https://github.com/windcros/windcros/stargazers"><img src="https://img.shields.io/github/stars/windcros/windcros?style=flat&color=f59e0b" alt="GitHub stars"></a>
+  <a href="https://github.com/Samiyyan/windcros/stargazers"><img src="https://img.shields.io/github/stars/windcros/windcros?style=flat&color=f59e0b" alt="GitHub stars"></a>
   <a href="https://discord.gg/2d7E8vAJMv"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white&style=flat" alt="Join the Windcros Discord"></a>
 </p>
 
