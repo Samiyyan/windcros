@@ -52,7 +52,7 @@
       "LICENSE"
     ],
     "asar": true,
-    "artifactName": "Windcros-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Windcros-${os}-${arch}.${ext}",
     "win": {
       "icon": "build/icon.png",
       "target": [
