@@ -1,0 +1,129 @@
+:root {
+  --font-display: "Trebuchet MS", "Avenir Next", "Segoe UI", sans-serif;
+  --font-sans: "Avenir Next", "Trebuchet MS", "Segoe UI", sans-serif;
+}
+
+.wc-tab-in {
+  transition: none !important;
+}
+
+.wc-tab-in > span:first-child {
+  transform: none !important;
+  transition: none !important;
+}
+
+.wc-tab-in > div > button {
+  display: inline-flex !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
+.wc-tab-in:hover > div > button,
+.wc-tab-in:focus-within > div > button,
+.wc-tab-in > div > button[title="Unmute tab"] {
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+.wc-tab-in button > svg {
+  pointer-events: none;
+}
+
+[data-windcros-download-progress] {
+  margin-top: 6px;
+}
+
+[data-windcros-download-progress] [role="progressbar"] {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--wc-surface-2);
+}
+
+[data-windcros-download-progress] [role="progressbar"] > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #2563eb;
+  transition: width 120ms linear;
+}
+
+[data-windcros-download-progress][data-indeterminate="true"] [role="progressbar"] > span {
+  width: 35% !important;
+  animation: windcros-download-progress 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes windcros-download-progress {
+  from { transform: translateX(0); }
+  to { transform: translateX(185%); }
+}
+
+#wc-update-toast {
+  position: fixed;
+  z-index: 10000;
+  right: 20px;
+  bottom: 20px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 16px;
+  color: var(--wc-ink, #151821);
+  background: var(--wc-surface, #fff);
+  border: 1px solid var(--wc-border-color, rgba(125, 140, 165, 0.35));
+  border-radius: 16px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.24);
+  animation: wc-update-toast-in 180ms ease-out;
+}
+
+#wc-update-toast strong {
+  display: block;
+  font-size: 13px;
+}
+
+#wc-update-toast p {
+  margin-top: 4px;
+  color: var(--wc-muted, #687386);
+  font-size: 12px;
+}
+
+.wc-update-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.wc-update-toast-actions a {
+  color: #2563eb;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.wc-update-toast-actions a:hover {
+  text-decoration: underline;
+}
+
+.wc-update-toast-actions button {
+  padding: 0 2px;
+  color: var(--wc-muted, #687386);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+@keyframes wc-update-toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #wc-update-toast {
+    animation: none;
+  }
+}

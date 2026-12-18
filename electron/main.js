@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, session, protocol, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, session, protocol, dialog, shell, Menu, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -183,18 +183,164 @@ function setupDownloads(ses) {
       id,
       filename: path.basename(savePath),
       url: item.getURL(),
-      sizeBytes: item.getTotalBytes() || item.getReceivedBytes(),
+      sizeBytes: item.getTotalBytes(),
       receivedBytes: item.getReceivedBytes(),
       state,
       startedAt,
       mimeType: item.getMimeType() || 'application/octet-stream',
     });
-    send('windcros:download', snapshot('downloading'));
-    item.on('updated', () => send('windcros:download', snapshot('downloading')));
+    send('windcros:download', snapshot('in-progress'));
+    item.on('updated', () => send('windcros:download', snapshot('in-progress')));
     item.once('done', (_e, state) => {
       send('windcros:download', snapshot(state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'failed'));
       if (state === 'completed') shell.showItemInFolder(savePath);
     });
+  });
+}
+
+function savePageFromContextMenu(contents, pageURL) {
+  const suggestedName = path.basename(new URL(pageURL).pathname) || 'page.html';
+  return dialog.showSaveDialog(mainWindow, {
+    defaultPath: suggestedName,
+    filters: [{ name: 'Web page', extensions: ['html'] }],
+  }).then(({ canceled, filePath }) => {
+    if (!canceled && filePath) return contents.savePage(filePath, 'HTMLComplete');
+  });
+}
+
+function runMediaAction(contents, params, action) {
+  const x = Number(params.x);
+  const y = Number(params.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const actions = {
+    togglePlayback: 'if (media.paused) { const playback = media.play(); if (playback) playback.catch(() => {}); } else media.pause();',
+    toggleMute: 'media.muted = !media.muted;',
+    toggleLoop: 'media.loop = !media.loop;',
+  };
+  contents.executeJavaScript(`(() => {
+    const element = document.elementFromPoint(${x}, ${y});
+    const media = element instanceof HTMLMediaElement ? element : element && element.closest('video, audio');
+    if (media) ${actions[action]}
+  })()`).catch((error) => dialog.showErrorBox('Windcros media action failed', String(error)));
+}
+
+function setupWebContentsContextMenu(contents) {
+  contents.on('context-menu', (event, params) => {
+    event.preventDefault();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const template = [];
+    const addGroup = (items) => {
+      if (!items.length) return;
+      if (template.length) template.push({ type: 'separator' });
+      template.push(...items);
+    };
+    const pageURL = params.pageURL || contents.getURL();
+    const pageIsHttp = /^https?:\/\//i.test(pageURL);
+    const linkURL = /^https?:\/\//i.test(params.linkURL || '') ? params.linkURL : '';
+    const imageURL = /^https?:\/\//i.test(params.srcURL || '') ? params.srcURL : '';
+    const selectedText = (params.selectionText || '').trim();
+    const editFlags = params.editFlags || {};
+
+    addGroup([
+      { label: 'Back', enabled: contents.canGoBack(), click: () => contents.goBack() },
+      { label: 'Forward', enabled: contents.canGoForward(), click: () => contents.goForward() },
+      { label: 'Reload', click: () => contents.reload() },
+    ]);
+
+    if (linkURL) {
+      addGroup([
+        { label: 'Open link in new tab', click: () => send('windcros:open-url', linkURL) },
+        { label: 'Save link as...', click: () => contents.downloadURL(linkURL) },
+        { label: 'Copy link address', click: () => clipboard.writeText(linkURL) },
+      ]);
+    }
+
+    if (imageURL) {
+      addGroup([
+        { label: 'Open image in new tab', click: () => send('windcros:open-url', imageURL) },
+        { label: 'Save image as...', click: () => contents.downloadURL(imageURL) },
+        { label: 'Copy image', click: () => contents.copyImageAt(params.x, params.y) },
+        { label: 'Copy image address', click: () => clipboard.writeText(imageURL) },
+      ]);
+    }
+
+    if (params.mediaType === 'video' || params.mediaType === 'audio') {
+      const mediaFlags = params.mediaFlags || {};
+      const mediaURL = /^https?:\/\//i.test(params.srcURL || '') ? params.srcURL : '';
+      const mediaItems = [
+        {
+          label: mediaFlags.isPaused ? 'Play' : 'Pause',
+          click: () => runMediaAction(contents, params, 'togglePlayback'),
+        },
+      ];
+      if (mediaFlags.hasAudio || params.mediaType === 'audio') {
+        mediaItems.push({
+          label: mediaFlags.isMuted ? 'Unmute' : 'Mute',
+          click: () => runMediaAction(contents, params, 'toggleMute'),
+        });
+      }
+      mediaItems.push({
+        label: mediaFlags.isLooping ? 'Stop looping' : 'Loop',
+        click: () => runMediaAction(contents, params, 'toggleLoop'),
+      });
+      if (mediaURL) {
+        mediaItems.push(
+          { label: `Open ${params.mediaType} in new tab`, click: () => send('windcros:open-url', mediaURL) },
+          { label: `Save ${params.mediaType} as...`, click: () => contents.downloadURL(mediaURL) },
+          { label: `Copy ${params.mediaType} address`, click: () => clipboard.writeText(mediaURL) },
+        );
+      }
+      addGroup(mediaItems);
+    }
+
+    if (params.isEditable) {
+      const editingItems = [];
+      if (editFlags.canUndo) editingItems.push({ role: 'undo' });
+      if (editFlags.canRedo) editingItems.push({ role: 'redo' });
+      if (editFlags.canUndo || editFlags.canRedo) editingItems.push({ type: 'separator' });
+      if (editFlags.canCut) editingItems.push({ role: 'cut' });
+      if (editFlags.canCopy) editingItems.push({ role: 'copy' });
+      if (editFlags.canPaste) editingItems.push({ role: 'paste' });
+      if (editFlags.canDelete) editingItems.push({ role: 'delete' });
+      if (editFlags.canSelectAll) editingItems.push({ role: 'selectAll' });
+      addGroup(editingItems);
+    } else if (selectedText) {
+      addGroup([
+        { role: 'copy' },
+        {
+          label: `Search Google for "${selectedText.slice(0, 60)}${selectedText.length > 60 ? '…' : ''}"`,
+          click: () => send('windcros:open-url', `https://www.google.com/search?q=${encodeURIComponent(selectedText)}`),
+        },
+      ]);
+    }
+
+    if (pageIsHttp) {
+      addGroup([
+        { label: 'Save page as...', click: () => savePageFromContextMenu(contents, pageURL).catch((error) => dialog.showErrorBox('Unable to save page', String(error))) },
+        { label: 'Print...', click: () => contents.print() },
+        { label: 'View page source', click: () => send('windcros:open-url', `view-source:${pageURL}`) },
+      ]);
+    }
+
+    addGroup([
+      {
+        label: 'Inspect element',
+        click: () => {
+          if (contents.isDevToolsOpened()) {
+            contents.inspectElement(params.x, params.y);
+          } else {
+            contents.openDevTools({ mode: 'right' });
+            setImmediate(() => {
+              if (!contents.isDestroyed()) contents.inspectElement(params.x, params.y);
+            });
+          }
+        },
+      },
+      { label: 'Developer tools', click: () => contents.openDevTools({ mode: 'right' }) },
+    ]);
+
+    const menu = Menu.buildFromTemplate(template);
+    menu.popup({ window: mainWindow });
   });
 }
 
@@ -249,6 +395,7 @@ function setupIpc() {
     else if (action === 'close') mainWindow.close();
   });
   ipcMain.handle('windcros:discord-rpc', (_e, enabled, payload) => rpcUpdate(!!enabled, payload));
+  ipcMain.handle('windcros:app-version', () => app.getVersion());
   ipcMain.on('windcros:sync-permissions', (_e, defaults, sites) => {
     if (defaults && typeof defaults === 'object') permissionDefaults = { ...permissionDefaults, ...defaults };
     if (sites && typeof sites === 'object') sitePermissions = sites;
@@ -279,7 +426,17 @@ function createWindow() {
   });
   // The app window itself never navigates away from app://.
   contents.on('will-navigate', (event, url) => { if (!url.startsWith(APP_ORIGIN)) event.preventDefault(); });
-  contents.on('did-finish-load', () => contents.executeJavaScript("document.documentElement.classList.add('wc-desktop')").catch(() => {}));
+  contents.on('did-finish-load', () => contents.executeJavaScript(`
+    document.documentElement.classList.add('wc-desktop');
+    const fixes = document.createElement('script');
+    fixes.src = 'app://windcros/ui-fixes.js';
+    fixes.async = false;
+    document.head.appendChild(fixes);
+    const styles = document.createElement('link');
+    styles.rel = 'stylesheet';
+    styles.href = 'app://windcros/ui-fixes.css';
+    document.head.appendChild(styles);
+  `).catch(() => {}));
 
   mainWindow.loadURL(`${APP_ORIGIN}/index.html`);
 }
@@ -297,6 +454,7 @@ app.on('web-contents-created', (_event, contents) => {
       if (/^https?:\/\//i.test(url)) send('windcros:open-url', url);
       return { action: 'deny' };
     });
+    setupWebContentsContextMenu(contents);
   }
   contents.on('will-attach-webview', (e, webPreferences) => {
     delete webPreferences.preload;

@@ -7,7 +7,7 @@ let failed = false;
 const fail = (msg) => { console.error('✗ ' + msg); failed = true; };
 const ok = (msg) => console.log('✓ ' + msg);
 
-for (const file of ['electron/main.js', 'electron/preload.js', 'scripts/check.js']) {
+for (const file of ['electron/main.js', 'electron/preload.js', 'src/ui-fixes.js', 'scripts/check.js']) {
   try { new (require('vm').Script)(fs.readFileSync(path.join(root, file), 'utf8'), { filename: file }); ok(`${file} parses`); }
   catch (e) { fail(`${file}: ${e.message}`); }
 }
@@ -17,7 +17,7 @@ if (!/<title>Windcros<\/title>/.test(html)) fail('src/index.html: missing <title
 if (html.includes('Open externally')) fail('src/index.html still contains the "Open externally" button'); else ok('no "Open externally" button');
 if (!html.includes('allow-same-origin') || !html.includes('allow-popups-to-escape-sandbox')) fail('iframe sandbox flags missing'); else ok('iframe sandbox flags present');
 
-for (const file of ['package.json', 'LICENSE', 'build/icon.png']) {
+for (const file of ['package.json', 'LICENSE', 'build/icon.png', 'src/ui-fixes.css']) {
   if (!fs.existsSync(path.join(root, file))) fail(`missing ${file}`); else ok(`${file} exists`);
 }
 process.exit(failed ? 1 : 0);

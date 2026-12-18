@@ -1,57 +1,89 @@
-# Windcros
+<p align="center">
+  <img src="build/icon.png" alt="Windcros browser icon" width="144">
+</p>
 
-A fast, open-source browser with **split-screen tabs**, **live Discord Rich Presence**, and deep customization — shipped as a desktop app on Electron (which bundles Chromium) for Windows, macOS and Linux.
+<h1 align="center">Windcros</h1>
 
-## Features
+<p align="center">
+  <strong>A fast, customizable desktop browser built for exploring the web your way.</strong>
+</p>
 
-- Split-screen workspace and a customizable tab bar (top or sidebar)
-- Bookmarks, history, downloads, notepad and a full settings page
-- Per-site permissions (camera, microphone, location, notifications, clipboard, autoplay)
-- Discord Rich Presence with privacy controls
-- **Real tabs, like Firefox** — in the desktop app each tab is a full top-level Chromium page (Electron `<webview>`), so sites open normally; nothing relies on iframe embedding
-- Links and popups (`target="_blank"`, `window.open`) open as new in-app tabs
+<p align="center">
+  <a href="https://github.com/windcros/windcros/releases/latest"><img src="https://img.shields.io/github/v/release/windcros/windcros?display_name=tag&style=flat&color=4f46e5" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb?style=flat" alt="MIT License"></a>
+  <a href="https://github.com/windcros/windcros/stargazers"><img src="https://img.shields.io/github/stars/windcros/windcros?style=flat&color=f59e0b" alt="GitHub stars"></a>
+  <a href="https://discord.gg/2d7E8vAJMv"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white&style=flat" alt="Join the Windcros Discord"></a>
+</p>
 
-## Download
+<p align="center">
+  <a href="https://github.com/windcros/windcros/releases">Releases</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/windcros/windcros/issues">Issues</a>
+  &nbsp;·&nbsp;
+  <a href="CONTRIBUTING.md">Contributing</a>
+  &nbsp;·&nbsp;
+  <a href="https://discord.gg/2d7E8vAJMv">Discord</a>
+</p>
 
-Grab the latest installer from the [Releases](../../releases) page:
+---
 
-| OS | Files |
+Windcros is an open-source browser for **Windows, macOS, and Linux**, powered by Electron and Chromium. It brings real web tabs, split-screen browsing, deep customization, and live Discord Rich Presence together in one desktop app.
+
+## ✨ Features
+
+- **Real browser tabs** — pages run in Chromium webviews, with links and popups opening as in-app tabs.
+- **Split-screen browsing** — work with two pages side by side.
+- **Built-in tools** — bookmarks, history, downloads, a notepad, and site permissions.
+- **Download progress** — an automatic popup shows download status and percentage.
+- **Google search by default** — choose another search provider in Settings.
+- **Stay up to date** — release checks show new versions on the homepage and in a notification.
+- **Discord Rich Presence** — share your browsing activity with privacy controls.
+- **Personalize your browser** — themes, accents, wallpapers, tab layouts, and more.
+- **Right-click tools** — access page, link, image, and media actions, plus Inspect Element and DevTools.
+
+## ⬇️ Download
+
+Get the latest build from **[GitHub Releases](https://github.com/windcros/windcros/releases/latest)**.
+
+| Platform | Available builds |
 | --- | --- |
-| Windows | `.exe` installer, portable `.zip` |
-| macOS | `.dmg`, `.zip` (Intel and Apple Silicon) |
-| Linux | `.AppImage`, `.deb`, `.tar.gz` |
+| Windows | `.exe` installer and portable `.zip` |
+| macOS | `.dmg` and `.zip` for Intel and Apple Silicon |
+| Linux | `.AppImage`, `.deb`, and `.tar.gz` |
 
-> macOS builds are unsigned. On first launch, right-click the app and choose **Open**.
+> **macOS note:** Builds are unsigned. On first launch, right-click the app and choose **Open**.
 
-## Develop
+## 🚀 Run locally
+
+Install [Node.js 20 or newer](https://nodejs.org/), then run these commands from the project folder:
 
 ```bash
-git clone https://github.com/windcros/windcros.git
-cd windcros
 npm install
 npm start
 ```
 
-Useful scripts: `npm run lint`, `npm run dist:dir` (fast packaging test), `npm run dist` (installers for your OS).
+`npm start` opens the Windcros desktop window. For Discord Rich Presence, keep the Discord desktop app open and enable Rich Presence in Windcros. Opening `src/index.html` directly in a regular browser does not provide desktop features such as real tabs or Discord RPC.
 
-## Releasing
+Useful commands:
 
-1. Bump `version` in `package.json`.
-2. Commit, then tag and push:
-   ```bash
-   git tag v1.0.0
-   git push origin main --tags
-   ```
-3. The **Release** workflow builds Windows, macOS and Linux packages and publishes them to a GitHub Release.
+```bash
+npm run lint       # run project sanity checks
+npm run dist:dir   # build an unpacked app for testing
+npm run dist:win   # build Windows installer and zip
+```
 
-The **CI** workflow runs sanity checks and builds full installers on all three systems for every push and pull request. Download them from the run's **Artifacts** section (kept for 14 days).
+## 🔄 Updates
 
-## Notes on plain-browser mode
+Windcros checks for new GitHub releases when it starts and periodically while it is open. When a newer version is available, a small popup links to the release, and the homepage shows the update status. Download the matching installer from the release page to update.
 
-The desktop app uses real tabs. If you open `src/index.html` in a regular browser instead, tabs fall back to iframes, and many sites refuse to be embedded (that is enforced by the browser, not by Windcros). Use the desktop app for full site support.
+## 🤝 Community
 
-If you fork this project, update the repository name used by the in-app update checker (search `windcros/windcros` in `src/index.html`) and the URLs in `package.json`.
+Questions, ideas, or just want to hang out? **[Join the Windcros Discord](https://discord.gg/2d7E8vAJMv).**
 
-## License
+## 🛠️ Contributing
 
-[MIT](LICENSE) © 2026 Windcros contributors
+Bug reports and contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started. The project’s CI runs sanity checks and builds installers for Windows, macOS, and Linux.
+
+## 📄 License
+
+Windcros is released under the [MIT License](LICENSE).
