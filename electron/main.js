@@ -79,42 +79,14 @@ function setupFrameFriendlySession(ses) {
     .replace(new RegExp(`\\s?${app.getName().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\/\\S+`, 'i'), '');
   ses.setUserAgent(ua);
 
+  // Tabs are real top-level pages (<webview>), like Firefox, so no frame/cookie
+  // rewriting is needed. Only the app's own fetch() calls (search suggestions
+  // etc.) get CORS headers, and only when they come from the app:// page itself.
   ses.webRequest.onHeadersReceived((details, callback) => {
     const headers = { ...details.responseHeaders };
-    const isAppRequest = details.url.startsWith(APP_ORIGIN);
-
-    if (!isAppRequest) {
-      // 1) Frame-blocking headers
-      stripHeader(headers, 'x-frame-options');
-      stripHeader(headers, 'cross-origin-embedder-policy');
-      stripHeader(headers, 'cross-origin-opener-policy');
-      for (const key of Object.keys(headers)) {
-        const lower = key.toLowerCase();
-        if (lower === 'content-security-policy' || lower === 'content-security-policy-report-only') {
-          headers[key] = headers[key]
-            .map((policy) => policy.split(';').filter((d) => !/^\s*frame-ancestors\b/i.test(d)).join(';'))
-            .filter((policy) => policy.trim() !== '');
-          if (headers[key].length === 0) delete headers[key];
-        }
-      }
-
-      // 2) Cookies must survive being embedded (third-party context)
-      if (details.url.startsWith('https:')) {
-        for (const key of Object.keys(headers)) {
-          if (key.toLowerCase() !== 'set-cookie') continue;
-          headers[key] = headers[key].map((cookie) => {
-            const cleaned = cookie.replace(/;\s*SameSite=[^;]*/gi, '').replace(/;\s*Secure/gi, '');
-            return `${cleaned}; SameSite=None; Secure`;
-          });
-        }
-      }
-
-      // 3) Let the app's own fetch() calls (search suggestions etc.) read cross-origin responses.
-      //    Only for requests that were made by the app:// page itself.
-      if (details.referrer && details.referrer.startsWith(APP_ORIGIN)) {
-        stripHeader(headers, 'access-control-allow-origin');
-        headers['Access-Control-Allow-Origin'] = ['*'];
-      }
+    if (details.referrer && details.referrer.startsWith(APP_ORIGIN) && !details.url.startsWith(APP_ORIGIN)) {
+      stripHeader(headers, 'access-control-allow-origin');
+      headers['Access-Control-Allow-Origin'] = ['*'];
     }
     callback({ responseHeaders: headers });
   });
@@ -292,6 +264,7 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
+      webviewTag: true,
     },
   });
   mainWindow.setMenuBarVisibility(false);
@@ -315,6 +288,22 @@ app.on('second-instance', () => {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.focus();
+});
+
+app.on('web-contents-created', (_event, contents) => {
+  if (contents.getType() === 'webview') {
+    // target=_blank / window.open inside a tab opens a new in-app tab.
+    contents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) send('windcros:open-url', url);
+      return { action: 'deny' };
+    });
+  }
+  contents.on('will-attach-webview', (e, webPreferences) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+  });
 });
 
 app.whenReady().then(() => {

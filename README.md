@@ -8,7 +8,7 @@ A fast, open-source browser with **split-screen tabs**, **live Discord Rich Pres
 - Bookmarks, history, downloads, notepad and a full settings page
 - Per-site permissions (camera, microphone, location, notifications, clipboard, autoplay)
 - Discord Rich Presence with privacy controls
-- **Every site loads inside the in-app iframe** — the desktop shell removes `X-Frame-Options` and `frame-ancestors` restrictions and keeps third-party cookies working, so sites that normally refuse to be embedded still open
+- **Real tabs, like Firefox** — in the desktop app each tab is a full top-level Chromium page (Electron `<webview>`), so sites open normally; nothing relies on iframe embedding
 - Links and popups (`target="_blank"`, `window.open`) open as new in-app tabs
 
 ## Download
@@ -46,9 +46,9 @@ Useful scripts: `npm run lint`, `npm run dist:dir` (fast packaging test), `npm r
 
 The **CI** workflow runs sanity checks and builds full installers on all three systems for every push and pull request. Download them from the run's **Artifacts** section (kept for 14 days).
 
-## Notes on embedding sites
+## Notes on plain-browser mode
 
-The header changes only apply inside the desktop app. If you open `src/index.html` in a regular browser, sites that forbid embedding will still refuse to load (that is enforced by the browser, not by Windcros). A few sites also use JavaScript "frame-busting" or block sign-in from embedded browsers (Google sign-in is a common one); those can still misbehave.
+The desktop app uses real tabs. If you open `src/index.html` in a regular browser instead, tabs fall back to iframes, and many sites refuse to be embedded (that is enforced by the browser, not by Windcros). Use the desktop app for full site support.
 
 If you fork this project, update the repository name used by the in-app update checker (search `windcros/windcros` in `src/index.html`) and the URLs in `package.json`.
 
