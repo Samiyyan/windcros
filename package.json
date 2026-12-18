@@ -1,0 +1,89 @@
+{
+  "name": "windcros",
+  "productName": "Windcros",
+  "version": "1.0.0",
+  "description": "Windcros is a fast, open-source browser with split-screen tabs, live Discord Rich Presence, and deep customization.",
+  "main": "electron/main.js",
+  "author": {
+    "name": "Windcros contributors",
+    "email": "windcros@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/windcros/windcros",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/windcros/windcros.git"
+  },
+  "bugs": {
+    "url": "https://github.com/windcros/windcros/issues"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "electron .",
+    "lint": "node scripts/check.js",
+    "dist": "electron-builder --publish never",
+    "dist:dir": "electron-builder --dir --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
+  },
+  "dependencies": {
+    "@xhayper/discord-rpc": "^1.5.1"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.windcros.browser",
+    "productName": "Windcros",
+    "copyright": "Copyright © 2026 Windcros contributors",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "asar": true,
+    "artifactName": "Windcros-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "zip", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "target": [
+        { "target": "dmg", "arch": ["x64", "arm64"] },
+        { "target": "zip", "arch": ["x64", "arm64"] }
+      ]
+    },
+    "linux": {
+      "icon": "build/icon.png",
+      "category": "Network;WebBrowser",
+      "maintainer": "Windcros contributors <windcros@users.noreply.github.com>",
+      "synopsis": "Fast open-source browser with split-screen tabs",
+      "target": [
+        { "target": "AppImage", "arch": ["x64"] },
+        { "target": "deb", "arch": ["x64"] },
+        { "target": "tar.gz", "arch": ["x64"] }
+      ]
+    }
+  }
+}

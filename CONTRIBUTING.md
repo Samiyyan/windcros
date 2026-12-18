@@ -1,24 +1,30 @@
 # Contributing to Windcros
 
-Thanks for helping build a friendlier open-source browser.
+Thanks for helping make Windcros better!
 
-## Setup
+## Run it locally
 
 ```bash
-python -m pip install -r requirements-dev.txt
-python src/main.py
-python -m pytest tests -q
+npm install
+npm start          # launches the Electron desktop app
+npm run lint       # quick sanity checks
+npm run dist:dir   # builds an unpacked app into ./dist to test packaging
 ```
 
-Python 3.11+ is supported (3.12 in CI). All application code lives in `src/windcros/`; keep new behaviour in the appropriate module (UI chrome in `main_window.py`, internal pages in `pages.py`/`internal.py`, storage in `database.py`/`settings.py`).
+## Project layout
 
-## Guidelines
+| Path | What it is |
+| --- | --- |
+| `src/index.html` | The browser UI (single self-contained file) |
+| `electron/main.js` | Desktop shell: windows, downloads, permissions, iframe header handling, Discord RPC |
+| `electron/preload.js` | Safe bridge exposed to the UI as `window.windcrosDesktop` |
+| `build/icon.png` | App icon (1024×1024) used by electron-builder |
+| `.github/workflows/` | CI and release pipelines |
 
-- No placeholder buttons or fake functionality — every control must work or not ship.
-- Test UI changes with `python build/smoke_test.py` (add `QT_QPA_PLATFORM=offscreen` for headless runs) and include a screenshot in the PR when visuals change.
-- Packaging changes (`windcros.spec`, `build/`) must keep Windows, Linux and macOS builds green — CI runs a packaging smoke build per platform on every PR.
-- Releases are automatic: merging to `main` publishes a uniquely tagged GitHub Release. Bump `VERSION` and `src/windcros/__init__.py` together for a version change.
+## Pull requests
 
-## Reporting bugs
+1. Fork and create a branch.
+2. Keep changes focused, and run `npm run lint` before pushing.
+3. Open a PR describing what changed and why.
 
-Use the issue templates; include your OS, Windcros version (from `windcros://settings`), steps to reproduce, and — for page problems — the URL and any error page text.
+By contributing you agree your work is released under the MIT License.
