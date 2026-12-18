@@ -9,13 +9,13 @@
     "email": "windcros@users.noreply.github.com"
   },
   "license": "MIT",
-  "homepage": "https://github.com/windcros/windcros",
+  "homepage": "https://github.com/Samiyyan/windcros",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/windcros/windcros.git"
+    "url": "git+https://github.com/Samiyyan/windcros.git"
   },
   "bugs": {
-    "url": "https://github.com/windcros/windcros/issues"
+    "url": "https://github.com/Samiyyan/windcros/issues"
   },
   "private": true,
   "engines": {

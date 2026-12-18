@@ -83,7 +83,7 @@
   const updateStorageKey = 'windcros.update_check.v1';
   const notifiedVersionKey = 'windcros.update_notified.v1';
   const updateCheckInterval = 6 * 60 * 60 * 1000;
-  const releasesUrl = 'https://github.com/windcros/windcros/releases';
+  const releasesUrl = 'https://github.com/Samiyyan/windcros/releases';
   let updateCheckInProgress = false;
 
   function readUpdateCache() {
@@ -183,7 +183,7 @@
     try {
       const [currentVersion, response] = await Promise.all([
         desktop.getAppVersion(),
-        fetch('https://api.github.com/repos/windcros/windcros/releases/latest', { signal: controller.signal }),
+        fetch('https://api.github.com/repos/Samiyyan/windcros/releases/latest', { signal: controller.signal }),
       ]);
       if (!response.ok) throw new Error(`Update check failed with HTTP ${response.status}.`);
       const release = await response.json();

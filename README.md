@@ -9,16 +9,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/windcros/windcros/releases/latest"><img src="https://img.shields.io/github/v/release/windcros/windcros?display_name=tag&style=flat&color=4f46e5" alt="Latest release"></a>
+  <a href="https://github.com/Samiyyan/windcros/releases/latest"><img src="https://img.shields.io/github/v/release/Samiyyan/windcros?display_name=tag&style=flat&color=4f46e5" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb?style=flat" alt="MIT License"></a>
-  <a href="https://github.com/windcros/windcros/stargazers"><img src="https://img.shields.io/github/stars/windcros/windcros?style=flat&color=f59e0b" alt="GitHub stars"></a>
+  <a href="https://github.com/Samiyyan/windcros/stargazers"><img src="https://img.shields.io/github/stars/Samiyyan/windcros?style=flat&color=f59e0b" alt="GitHub stars"></a>
   <a href="https://discord.gg/2d7E8vAJMv"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white&style=flat" alt="Join the Windcros Discord"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/windcros/windcros/releases">Releases</a>
+  <a href="https://github.com/Samiyyan/windcros/releases">Releases</a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/windcros/windcros/issues">Issues</a>
+  <a href="https://github.com/Samiyyan/windcros/issues">Issues</a>
   &nbsp;·&nbsp;
   <a href="CONTRIBUTING.md">Contributing</a>
   &nbsp;·&nbsp;
@@ -43,7 +43,7 @@ Windcros is an open-source browser for **Windows, macOS, and Linux**, powered by
 
 ## ⬇️ Download
 
-Get the latest build from **[GitHub Releases](https://github.com/windcros/windcros/releases/latest)**.
+Get the latest build from **[GitHub Releases](https://github.com/Samiyyan/windcros/releases/latest)**.
 
 | Platform | Available builds |
 | --- | --- |
