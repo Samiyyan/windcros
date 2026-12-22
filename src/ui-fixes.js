@@ -84,7 +84,11 @@
   const notifiedVersionKey = 'windcros.update_notified.v1';
   const updateCheckInterval = 6 * 60 * 60 * 1000;
   const releasesUrl = 'https://github.com/Samiyyan/windcros/releases';
-  let updateCheckInProgress = false;
+  let pendingUpdateCheck = null;
+  // The latest status worked out here from the real installed version.
+  let latestStatus = null;
+  // True only while refreshHomepageUpdateCard() presses the card's button.
+  let redrawingCard = false;
 
   function readUpdateCache() {
     try {
@@ -167,15 +171,28 @@
     window.setTimeout(() => toast.remove(), 15000);
   }
 
-  function refreshHomepageUpdateCard() {
-    const checkButton = Array.from(document.querySelectorAll('button'))
-      .find((button) => button.textContent.trim() === 'Check Updates');
-    if (checkButton && !checkButton.disabled) checkButton.click();
+  function refreshHomepageUpdateCard(attempt = 0) {
+    const buttons = Array.from(document.querySelectorAll('button'));
+    const checkButton = buttons.find((button) => button.textContent.trim() === 'Check Updates');
+    if (checkButton && !checkButton.disabled) {
+      // The card requests /api/updates from inside its click handler; that request is
+      // answered with latestStatus (see the fetch wrapper below) instead of a new check.
+      redrawingCard = true;
+      try {
+        checkButton.click();
+      } finally {
+        redrawingCard = false;
+      }
+      return;
+    }
+    // While the card runs a check of its own, its button reads "Checking". Wait for
+    // that to finish so its result cannot land after (and replace) this one.
+    const busy = buttons.some((button) => button.textContent.trim() === 'Checking');
+    if (busy && attempt < 40) window.setTimeout(() => refreshHomepageUpdateCard(attempt + 1), 500);
   }
 
-  async function checkForUpdates() {
-    if (updateCheckInProgress) return;
-    updateCheckInProgress = true;
+  // Asks GitHub for the latest release and compares it with the installed version.
+  async function requestUpdateStatus() {
     const previous = readUpdateCache();
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 10000);
@@ -201,8 +218,9 @@
         checkedAt: Date.now(),
       };
       localStorage.setItem(updateStorageKey, JSON.stringify(update));
+      latestStatus = update;
       showUpdatePopup(update);
-      refreshHomepageUpdateCard();
+      return update;
     } catch (error) {
       const failure = {
         ...(previous || {}),
@@ -215,11 +233,57 @@
         console.error('Unable to save the failed update check.', storageError);
       }
       console.warn('Unable to check for Windcros updates.', error);
+      return failure;
     } finally {
       window.clearTimeout(timeout);
-      updateCheckInProgress = false;
     }
   }
+
+  function fetchUpdateStatus() {
+    if (!pendingUpdateCheck) {
+      pendingUpdateCheck = requestUpdateStatus().finally(() => { pendingUpdateCheck = null; });
+    }
+    return pendingUpdateCheck;
+  }
+
+  async function checkForUpdates() {
+    const update = await fetchUpdateStatus();
+    if (update.status !== 'error') refreshHomepageUpdateCard();
+  }
+
+  // The bundled UI answers its own /api/updates request (the homepage card and its
+  // "Check Updates" button) with a version number baked in at build time, so the card
+  // showed the wrong installed version. Answer it with the real one instead: a click
+  // by the user runs a real check, a redraw requested here reuses the latest status.
+  const bundledFetch = window.fetch;
+  window.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input && input.url;
+    if (url !== '/api/updates') return bundledFetch.call(window, input, init);
+    const update = redrawingCard && latestStatus ? latestStatus : await fetchUpdateStatus();
+    return new Response(JSON.stringify(update), {
+      status: update.status === 'error' ? 503 : 200,
+      headers: { 'content-type': 'application/json; charset=utf-8' },
+    });
+  };
+
+  // Settings > About prints a version that is baked into the UI bundle as well.
+  let installedVersion = '';
+
+  function updateAboutVersion() {
+    if (!installedVersion) return;
+    const label = `Windcros Browser v${installedVersion}`;
+    for (const element of document.querySelectorAll('.font-display.font-extrabold')) {
+      if (/^Windcros Browser v\d/.test(element.textContent) && element.textContent !== label) {
+        element.textContent = label;
+      }
+    }
+  }
+
+  new MutationObserver(updateAboutVersion).observe(document.body, { childList: true, subtree: true });
+  desktop.getAppVersion().then((currentVersion) => {
+    installedVersion = currentVersion;
+    updateAboutVersion();
+  }).catch((error) => console.error('Unable to read the installed Windcros version.', error));
 
   const cachedUpdate = readUpdateCache();
   if (cachedUpdate) {
@@ -231,7 +295,10 @@
       };
       update.status = update.hasUpdate ? 'update-available' : 'up-to-date';
       localStorage.setItem(updateStorageKey, JSON.stringify(update));
+      latestStatus = update;
       showUpdatePopup(update);
+      // The card already rendered the cached status; redraw it if that was for another version.
+      if (cachedUpdate.currentVersion !== currentVersion) refreshHomepageUpdateCard();
     }).catch((error) => console.error('Unable to verify the cached update version.', error));
   }
   if (!cachedUpdate || Date.now() - Number(cachedUpdate.checkedAt || 0) >= updateCheckInterval) {
