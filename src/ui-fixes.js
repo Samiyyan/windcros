@@ -80,59 +80,10 @@
     window.setTimeout(updateDownloadRows, 0);
   });
 
-  const updateStorageKey = 'windcros.update_check.v1';
-  const notifiedVersionKey = 'windcros.update_notified.v1';
-  const updateCheckInterval = 6 * 60 * 60 * 1000;
-  const releasesUrl = 'https://github.com/windcros/windcros/releases';
-  let updateCheckInProgress = false;
-
-  function readUpdateCache() {
-    try {
-      return JSON.parse(localStorage.getItem(updateStorageKey) || 'null');
-    } catch (error) {
-      console.error('Unable to read the cached update status.', error);
-      return null;
-    }
-  }
-
-  function isNewerVersion(latest, current) {
-    const parse = (version) => {
-      const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(String(version));
-      return match && {
-        parts: match.slice(1, 4).map(Number),
-        prerelease: match[4] || '',
-      };
-    };
-    const next = parse(latest);
-    const installed = parse(current);
-    if (!next || !installed) return false;
-
-    for (let index = 0; index < next.parts.length; index += 1) {
-      if (next.parts[index] !== installed.parts[index]) return next.parts[index] > installed.parts[index];
-    }
-    return Boolean(installed.prerelease) && !next.prerelease;
-  }
-
-  function trustedReleaseUrl(value) {
-    try {
-      const url = new URL(value);
-      return url.protocol === 'https:' && url.hostname === 'github.com'
-        ? url.href
-        : releasesUrl;
-    } catch {
-      return releasesUrl;
-    }
-  }
-
-  function showUpdatePopup(update) {
-    if (!update.hasUpdate || !update.latestVersion) return;
-    try {
-      if (localStorage.getItem(notifiedVersionKey) === update.latestVersion) return;
-      localStorage.setItem(notifiedVersionKey, update.latestVersion);
-    } catch (error) {
-      console.error('Unable to save the update notification state.', error);
-    }
-
+  // ------------------------ background auto-update ------------------------
+  // The main process checks GitHub, downloads the new installer and its
+  // changes.txt, and installs silently. This side only announces the result.
+  function showUpdatedToast(state) {
     document.getElementById('wc-update-toast')?.remove();
     const toast = document.createElement('section');
     toast.id = 'wc-update-toast';
@@ -141,101 +92,32 @@
 
     const copy = document.createElement('div');
     const title = document.createElement('strong');
-    title.textContent = `Windcros update available · v${update.latestVersion}`;
+    title.textContent = `Windcros was updated in the background${state.version ? ` · v${state.version}` : ''}`;
     const message = document.createElement('p');
-    const notes = String(update.notes || '').trim().replace(/\s+/g, ' ');
+    const notes = String(state.notes || '')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
     message.textContent = notes
-      ? `${notes.slice(0, 180)}${notes.length > 180 ? '…' : ''}`
-      : 'A new version is ready to view and download.';
+      ? `${notes.slice(0, 160)}${notes.length > 160 ? '…' : ''}`
+      : 'Restart Windcros to start using the new version.';
     copy.append(title, message);
 
     const actions = document.createElement('div');
     actions.className = 'wc-update-toast-actions';
-    const link = document.createElement('a');
-    link.href = trustedReleaseUrl(update.releaseUrl);
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = 'View update';
     const dismiss = document.createElement('button');
     dismiss.type = 'button';
     dismiss.setAttribute('aria-label', 'Dismiss update notification');
     dismiss.textContent = '×';
     dismiss.addEventListener('click', () => toast.remove());
-    actions.append(link, dismiss);
+    actions.append(dismiss);
     toast.append(copy, actions);
     document.body.appendChild(toast);
-    window.setTimeout(() => toast.remove(), 15000);
   }
 
-  function refreshHomepageUpdateCard() {
-    const checkButton = Array.from(document.querySelectorAll('button'))
-      .find((button) => button.textContent.trim() === 'Check Updates');
-    if (checkButton && !checkButton.disabled) checkButton.click();
+  if (typeof desktop.onUpdateProgress === 'function') {
+    desktop.onUpdateProgress((state) => {
+      if (state && state.state === 'auto-updated') showUpdatedToast(state);
+    });
   }
-
-  async function checkForUpdates() {
-    if (updateCheckInProgress) return;
-    updateCheckInProgress = true;
-    const previous = readUpdateCache();
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 10000);
-
-    try {
-      const [currentVersion, response] = await Promise.all([
-        desktop.getAppVersion(),
-        fetch('https://api.github.com/repos/windcros/windcros/releases/latest', { signal: controller.signal }),
-      ]);
-      if (!response.ok) throw new Error(`Update check failed with HTTP ${response.status}.`);
-      const release = await response.json();
-      const latestVersion = String(release.tag_name || '').replace(/^v/i, '');
-      if (!latestVersion) throw new Error('The latest release did not include a version tag.');
-
-      const hasUpdate = isNewerVersion(latestVersion, currentVersion);
-      const update = {
-        currentVersion,
-        latestVersion,
-        hasUpdate,
-        status: hasUpdate ? 'update-available' : 'up-to-date',
-        releaseUrl: trustedReleaseUrl(release.html_url),
-        notes: typeof release.body === 'string' ? release.body : '',
-        checkedAt: Date.now(),
-      };
-      localStorage.setItem(updateStorageKey, JSON.stringify(update));
-      showUpdatePopup(update);
-      refreshHomepageUpdateCard();
-    } catch (error) {
-      const failure = {
-        ...(previous || {}),
-        status: 'error',
-        notes: 'Unable to reach the update service.',
-      };
-      try {
-        localStorage.setItem(updateStorageKey, JSON.stringify(failure));
-      } catch (storageError) {
-        console.error('Unable to save the failed update check.', storageError);
-      }
-      console.warn('Unable to check for Windcros updates.', error);
-    } finally {
-      window.clearTimeout(timeout);
-      updateCheckInProgress = false;
-    }
-  }
-
-  const cachedUpdate = readUpdateCache();
-  if (cachedUpdate) {
-    desktop.getAppVersion().then((currentVersion) => {
-      const update = {
-        ...cachedUpdate,
-        currentVersion,
-        hasUpdate: isNewerVersion(cachedUpdate.latestVersion, currentVersion),
-      };
-      update.status = update.hasUpdate ? 'update-available' : 'up-to-date';
-      localStorage.setItem(updateStorageKey, JSON.stringify(update));
-      showUpdatePopup(update);
-    }).catch((error) => console.error('Unable to verify the cached update version.', error));
-  }
-  if (!cachedUpdate || Date.now() - Number(cachedUpdate.checkedAt || 0) >= updateCheckInterval) {
-    checkForUpdates();
-  }
-  window.setInterval(checkForUpdates, updateCheckInterval);
 })();
