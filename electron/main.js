@@ -35,6 +35,9 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // clean first-run UI and the real profile is never touched.
 if (process.env.WINDCROS_CAPTURE) {
   app.setPath('userData', path.join(app.getPath('temp'), 'windcros-capture-profile'));
+  // The capture window sits off-screen; keep rendering at full rate anyway.
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
 }
 
 let mainWindow = null;
@@ -700,6 +703,32 @@ function setupIpc() {
 //   WINDCROS_CAPTURE=<output-dir> npm start
 async function captureScreenshots(dir) {
   await fs.promises.mkdir(dir, { recursive: true });
+  // Site mode: WINDCROS_SITE_URL points at the landing page; take one full-page
+  // shot at WINDCROS_SITE_WIDTH instead of walking the app's capture script.
+  if (process.env.WINDCROS_SITE_URL) {
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    await wait(5000);
+    const width = Number(process.env.WINDCROS_SITE_WIDTH) || 1360;
+    mainWindow.setMinimumSize(320, 400);
+    mainWindow.setContentSize(width, 900);
+    await wait(1500);
+    const targets = ['top', 'showcase', 'features', 'download', 'faq', 'footer'];
+    for (const target of targets) {
+      const scrollY = await mainWindow.webContents.executeJavaScript(
+        target === 'top'
+          ? `window.scrollTo({ top: 0, behavior: 'instant' }); window.scrollY`
+          : `document.getElementById('${target}')?.scrollIntoView({ behavior: 'instant' }); window.scrollTo(0, window.scrollY - 70); window.scrollY`,
+      ).catch(() => -1);
+      await wait(1600);
+      mainWindow.webContents.invalidate();
+      await wait(300);
+      const image = await mainWindow.webContents.capturePage();
+      await fs.promises.writeFile(path.join(dir, `site-${target}.png`), image.toPNG());
+      console.log(`[capture] site-${target}.png (scrollY ${scrollY})`);
+    }
+    app.quit();
+    return;
+  }
   // Unattended run: auto-answer permission-style dialogs and log them, so the
   // IP-address prompt path is exercised without a human clicking Allow.
   dialog.showMessageBox = (...args) => {
@@ -776,10 +805,20 @@ async function captureScreenshots(dir) {
   })()`).catch(() => {});
   await wait(1500);
   await shot('07-reordered.png');
+  // Split-screen: toggle pane B so two pages show side by side.
+  await mainWindow.webContents.executeJavaScript(
+    `(() => { const btn = document.querySelector('button[title^="Toggle Split Screen"]'); if (btn) btn.click(); })()`,
+  ).catch(() => {});
+  await wait(3500);
+  await shot('08-split-screen.png');
+  await mainWindow.webContents.executeJavaScript(
+    `(() => { const btn = document.querySelector('button[title="Close split pane"]'); if (btn) btn.click(); })()`,
+  ).catch(() => {});
+  await wait(800);
   // Open an IP-echo service: the IP-address prompt must fire before it loads.
   count = await openAndAwait('https://api.ipify.org?format=json', count);
   await wait(2500);
-  await shot('08-ip-guard-allow.png');
+  await shot('09-ip-guard-allow.png');
   app.quit();
 }
 
@@ -825,7 +864,7 @@ function createWindow() {
     document.head.appendChild(styles);
   `).catch(() => {}));
 
-  mainWindow.loadURL(`${APP_ORIGIN}/index.html`);
+  mainWindow.loadURL(process.env.WINDCROS_SITE_URL || `${APP_ORIGIN}/index.html`);
 }
 
 app.on('second-instance', () => {

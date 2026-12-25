@@ -16,6 +16,8 @@
 </p>
 
 <p align="center">
+  <a href="https://samiyyan.github.io/windcros/"><strong>Website</strong></a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/Samiyyan/windcros/releases">Releases</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/Samiyyan/windcros/issues">Issues</a>

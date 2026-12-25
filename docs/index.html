@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Windcros — The desktop browser that adapts to you</title>
+  <meta name="description" content="Windcros is an open-source desktop browser for Windows, macOS and Linux with split-screen tabs, deep customization, and live Discord Rich Presence. Built on Chromium.">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/icon-64.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+  <meta name="theme-color" content="#0b0d13">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Windcros">
+  <meta property="og:title" content="Windcros — The desktop browser that adapts to you">
+  <meta property="og:description" content="Split-screen tabs, deep customization, and live Discord Rich Presence. An open-source browser built on Chromium for Windows, macOS and Linux.">
+  <meta property="og:url" content="https://samiyyan.github.io/windcros/">
+  <meta property="og:image" content="https://samiyyan.github.io/windcros/assets/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Windcros — The desktop browser that adapts to you">
+  <meta name="twitter:description" content="Split-screen tabs, deep customization, and live Discord Rich Presence. An open-source browser built on Chromium.">
+  <meta name="twitter:image" content="https://samiyyan.github.io/windcros/assets/og-image.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="atmosphere" aria-hidden="true"><div class="grid-lines"></div></div>
+
+  <header class="site-header">
+    <div class="wrap nav">
+      <a class="brand" href="#top">
+        <img src="assets/icon-64.png" alt="Windcros logo" width="30" height="30">
+        Windcros
+      </a>
+      <nav class="nav-links" id="nav-links" aria-label="Main navigation">
+        <a href="#features">Features</a>
+        <a href="#showcase">Showcase</a>
+        <a href="#download">Download</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/Samiyyan/windcros" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-primary btn-sm" href="#download" data-os-download>Download</a>
+        <button class="nav-toggle" id="nav-toggle" aria-label="Toggle navigation" aria-expanded="false" aria-controls="nav-links">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- ================================ HERO ================================ -->
+    <section class="hero">
+      <div class="wrap">
+        <span class="eyebrow reveal"><span class="dot" aria-hidden="true"></span> Open source &middot; Windows &middot; macOS &middot; Linux</span>
+        <h1 class="reveal">The desktop browser that adapts to you</h1>
+        <p class="lede reveal">
+          Windcros pairs real Chromium tabs with split-screen browsing, deep customization,
+          and live Discord Rich Presence — in a lightweight, open-source app.
+        </p>
+        <div class="hero-cta reveal">
+          <a class="btn btn-primary" href="#download" data-os-download>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+            <span data-os-label>Download for Windows</span>
+          </a>
+          <a class="btn btn-ghost" href="#features">Explore features</a>
+        </div>
+        <p class="meta-line reveal">
+          Latest release: <span id="latest-version">v6.8.0</span> &middot; Free &amp; MIT licensed &middot;
+          <a href="https://github.com/Samiyyan/windcros" target="_blank" rel="noopener">View source on GitHub</a>
+        </p>
+        <figure class="frame hero-shot reveal">
+          <img src="assets/shot-home.png" alt="The Windcros browser home page with its clock, search bar, custom wallpaper and Open Notepad button" width="1360" height="860" loading="eager">
+        </figure>
+      </div>
+    </section>
+
+    <!-- ============================== SHOWCASE ============================== -->
+    <section class="section-pad" id="showcase">
+      <div class="wrap">
+        <header class="section-head reveal">
+          <span class="kicker">Showcase</span>
+          <h2>A browser that works the way you think</h2>
+          <p>Real screens from the actual app — nothing staged, nothing mocked up.</p>
+        </header>
+
+        <div class="showcase-row reveal">
+          <figure class="frame">
+            <img src="assets/shot-split.png" alt="Windcros split-screen view showing a GitHub repository and the Windcros home page side by side" width="1360" height="860" loading="lazy">
+          </figure>
+          <div class="showcase-copy">
+            <h3>Two pages, one window</h3>
+            <p>Split any tab into a second pane and read the docs while you work, watch while you browse, compare while you shop.</p>
+            <ul class="points">
+              <li>Panes stack vertically or sit side by side</li>
+              <li>Swap panes and pick any open tab from the dropdown</li>
+              <li>Each pane keeps its own page state</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="showcase-row flip reveal">
+          <figure class="frame">
+            <img src="assets/shot-tabs.png" alt="Windcros tab bar with several open tabs browsing GitHub" width="1360" height="860" loading="lazy">
+          </figure>
+          <div class="showcase-copy">
+            <h3>Tabs that keep their place</h3>
+            <p>Windcros tabs are real Chromium pages. Switch away and come back — your scroll position, forms and session are exactly where you left them.</p>
+            <ul class="points">
+              <li>Switching back to a tab never reloads the page</li>
+              <li>Drag and drop to rearrange the tab strip</li>
+              <li>Links and popups open as in-app tabs, never new windows</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="showcase-row reveal">
+          <figure class="frame">
+            <img src="assets/shot-settings.png" alt="The Windcros Studio settings page with search, theme and Discord Rich Presence options" width="1360" height="860" loading="lazy">
+          </figure>
+          <div class="showcase-copy">
+            <h3>Windcros Studio — tune every detail</h3>
+            <p>Themes, accent colors, wallpapers, three tab layouts, compact density, HTTPS-only upgrades and profile backups — all in one settings hub.</p>
+            <ul class="points">
+              <li>Pick your search engine and home title</li>
+              <li>Deck, pills or classic tab styles</li>
+              <li>Export your profile as JSON and move it anywhere</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================== FEATURES ============================== -->
+    <section class="section-pad" id="features">
+      <div class="wrap">
+        <header class="section-head reveal">
+          <span class="kicker">Features</span>
+          <h2>Everything a daily browser needs</h2>
+          <p>Built as a real desktop app on Chromium — here is what ships in the box.</p>
+        </header>
+
+        <div class="feature-grid">
+          <article class="feature-card reveal">
+            <span class="icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></span>
+            <h3>Split-screen browsing</h3>
+            <p>Work with two pages side by side in one window. Swap panes with a click and stack them vertically or horizontally.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <span class="icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="8" height="12" rx="2"/><rect x="13" y="6" width="8" height="12" rx="2"/><path d="M11 12h2"/></svg></span>
+            <h3>Tabs that stay put</h3>
+            <p>Coming back to a tab doesn't reload it — page state survives. Rearrange the strip with drag and drop whenever you like.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <span class="icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18"/><path d="M12 8v8"/><path d="M9 10.5c0-1.4 1.3-2.5 3-2.5s3 1.1 3 2.5-1.3 2.5-3 2.5-3 1.1-3 2.5 1.3 2.5 3 2.5 3-1.1 3-2.5"/></svg></span>
+            <h3>Deep customization</h3>
+            <p>Accent colors, wallpapers, greeting text, tab layouts, density and corner styles — Windcros Studio makes it yours.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <span class="icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.3c-1.5 0-2.9-.3-4.1-1L3 20l1.3-4.9A8.2 8.2 0 0 1 3.5 11.5C3.5 6.9 7.5 3.2 12.5 3.2s8.5 3.7 8.5 8.3z"/></svg></span>
+            <h3>Discord Rich Presence</h3>
+            <p>Let friends see what you're browsing — with built-in privacy controls for what gets shared and when.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <span class="icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.4 8.4-8 9-4.6-.6-8-4-8-9V7z"/><path d="M9 12l2 2 4-4"/></svg></span>
+            <h3>Privacy that asks first</h3>
+            <p>Camera, microphone and location prompts per site — plus an IP-address prompt when a site tries to look up your IP.</p>
+          </article>
+
+          <article class="feature-card reveal">
+            <span class="icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M9 13h6M9 17h6"/></svg></span>
+            <h3>Built-in toolbox</h3>
+            <p>Bookmarks, history, downloads with live progress, an on-demand notepad, and right-click tools with DevTools access.</p>
+          </article>
+        </div>
+
+        <p class="features-footnote reveal">
+          Also on board: background update checks with silent install, HTTPS-only upgrades,
+          download popups with progress bars, keyboard shortcuts, and a single-instance lock.
+        </p>
+      </div>
+    </section>
+
+    <!-- =============================== WHY ================================== -->
+    <section class="section-pad">
+      <div class="wrap">
+        <div class="why-band reveal">
+          <div class="why-copy">
+            <span class="kicker">Why Windcros?</span>
+            <h2>A browser built in the open, for people who like to tinker</h2>
+            <p>
+              Windcros doesn't pretend to replace your operating system or reinvent the web.
+              It takes the engine you already trust — Chromium, via Electron — and wraps it in a
+              desktop experience you can read, remix and reshape. Every line is on GitHub under MIT.
+            </p>
+          </div>
+          <div class="why-list">
+            <div class="why-item">
+              <span class="why-icon" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 18l6-6-6-6M8 6l-6 6 6 6"/></svg></span>
+              <div>
+                <h3>Real Chromium engine</h3>
+                <p>Pages load in actual webview tabs — same rendering, DevTools and web standards you know.</p>
+              </div>
+            </div>
+            <div class="why-item">
+              <span class="why-icon" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.4 8.4-8 9-4.6-.6-8-4-8-9V7z"/><path d="M12 8v8M8 12h8"/></svg></span>
+              <div>
+                <h3>Open source, MIT licensed</h3>
+                <p>Read the code, file issues, ship a pull request. No telemetry, no dark patterns.</p>
+              </div>
+            </div>
+            <div class="why-item">
+              <span class="why-icon" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg></span>
+              <div>
+                <h3>Cross-platform installers</h3>
+                <p>Native packages for Windows, macOS (Intel &amp; Apple Silicon) and Linux.</p>
+              </div>
+            </div>
+            <div class="why-item">
+              <span class="why-icon" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M21 21v-2a4 4 0 0 0-3-3.9"/></svg></span>
+              <div>
+                <h3>A small, real community</h3>
+                <p>Built by its contributors — chat with the dev and report bugs on Discord or GitHub.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================= DOWNLOADS ============================== -->
+    <section class="section-pad" id="download">
+      <div class="wrap">
+        <header class="section-head reveal">
+          <span class="kicker">Download</span>
+          <h2>Get Windcros for your system</h2>
+          <p>Free, always. Installers are built automatically for every release.</p>
+        </header>
+        <p class="os-note reveal">Detected platform: <strong id="os-detected">checking…</strong></p>
+
+        <div class="download-grid">
+          <article class="dl-card reveal" data-os="windows">
+            <span class="rec" hidden>Recommended for you</span>
+            <div class="dl-head">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5l7.5-1v7H3zM12 4.3L21 3v8.5h-9zM3 13h7.5v7L3 18.8zM12 13h9V21l-9-1.3z"/></svg>
+              <h3>Windows</h3>
+            </div>
+            <p class="dl-sub">Windows 10 and newer, 64-bit</p>
+            <div class="dl-options">
+              <a class="dl-option" href="https://github.com/Samiyyan/windcros/releases/latest/download/Windcros-win-x64.exe">Installer <span class="fmt">.exe &middot; x64</span></a>
+              <a class="dl-option" href="https://github.com/Samiyyan/windcros/releases/latest/download/Windcros-win-x64.zip">Portable <span class="fmt">.zip &middot; x64</span></a>
+            </div>
+          </article>
+
+          <article class="dl-card reveal" data-os="mac">
+            <span class="rec" hidden>Recommended for you</span>
+            <div class="dl-head">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.7 12.6c0-2.5 2-3.7 2.1-3.8-1.2-1.7-3-1.9-3.6-1.9-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9C6.4 7 4.8 8 3.9 9.6c-1.9 3.3-.5 8.1 1.3 10.8.9 1.3 2 2.8 3.4 2.7 1.4-.1 1.9-.9 3.5-.9s2.1.9 3.6.9c1.5 0 2.4-1.3 3.3-2.7.7-1 1.3-2.2 1.6-3.4-2.7-1-3.9-2.9-3.9-4.4zM14.4 4.6c.7-.9 1.2-2.1 1.1-3.3-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.2 1.1.1 2.3-.6 3-1.5z"/></svg>
+              <h3>macOS</h3>
+            </div>
+            <p class="dl-sub">Intel and Apple Silicon, 11+</p>
+            <div class="dl-options">
+              <a class="dl-option" href="https://github.com/Samiyyan/windcros/releases/latest/download/Windcros-mac-arm64.dmg">Apple Silicon <span class="fmt">.dmg &middot; ARM64</span></a>
+              <a class="dl-option" href="https://github.com/Samiyyan/windcros/releases/latest/download/Windcros-mac-arm64.zip">Apple Silicon <span class="fmt">.zip &middot; ARM64</span></a>
+              <a class="dl-option" href="https://github.com/Samiyyan/windcros/releases/latest/download/Windcros-mac-x64.dmg">Intel <span class="fmt">.dmg &middot; x64</span></a>
+              <a class="dl-option" href="https://github.com/Samiyyan/windcros/releases/latest/download/Windcros-mac-x64.zip">Intel <span class="fmt">.zip &middot; x64</span></a>
+            </div>
+          </article>
+
+          <article class="dl-card reveal" data-os="linux">
+            <span class="rec" hidden>Recommended for you</span>
+            <div class="dl-head">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c-3 0-4.5 2.2-4.5 5 0 2-.8 3-1.8 4.4C4.8 12.7 4 14.2 4 16c0 3.3 3.6 6 8 6s8-2.7 8-6c0-1.8-.8-3.3-1.7-4.6-1-1.4-1.8-2.4-1.8-4.4 0-2.8-1.5-5-4.5-5z"/><circle cx="9.5" cy="8" r="0.6" fill="currentColor"/><circle cx="14.5" cy="8" r="0.6" fill="currentColor"/></svg>
+              <h3>Linux</h3>
+            </div>
+            <p class="dl-sub">Debian/Ubuntu, AppImage or tarball</p>
+            <div class="dl-options">
+              <a class="dl-option" href="https://github.com/Samiyyan/windcros/releases/latest/download/Windcros-linux-amd64.deb">Debian / Ubuntu <span class="fmt">.deb &middot; x64</span></a>
+              <a class="dl-option" href="https://github.com/Samiyyan/windcros/releases/latest/download/Windcros-linux-x86_64.AppImage">AppImage <span class="fmt">.AppImage &middot; x64</span></a>
+              <a class="dl-option" href="https://github.com/Samiyyan/windcros/releases/latest/download/Windcros-linux-x64.tar.gz">Tarball <span class="fmt">.tar.gz &middot; x64</span></a>
+            </div>
+          </article>
+        </div>
+
+        <p class="all-releases reveal">
+          Not sure which one? Browse <a href="https://github.com/Samiyyan/windcros/releases/latest" target="_blank" rel="noopener">all files on GitHub Releases</a>.
+        </p>
+
+        <div class="install-notes reveal">
+          <div class="install-note">
+            <h4>Windows</h4>
+            <p>Run the <code>.exe</code> installer and follow the prompts, or unzip the portable build and run <code>Windcros.exe</code>. The builds are not code-signed, so SmartScreen may ask for confirmation — choose <em>More info → Run anyway</em>.</p>
+          </div>
+          <div class="install-note">
+            <h4>macOS</h4>
+            <p>Open the <code>.dmg</code> and drag Windcros to Applications. The builds are unsigned, so on first launch right-click the app and choose <strong>Open</strong>, then confirm.</p>
+          </div>
+          <div class="install-note">
+            <h4>Linux</h4>
+            <p>Install with <code>sudo dpkg -i Windcros-linux-amd64.deb</code>, or mark the AppImage executable with <code>chmod +x</code> and run it, or extract the tarball and launch <code>windcros</code>.</p>
+          </div>
+        </div>
+
+        <p class="arch-note reveal">
+          <strong>Which macOS build?</strong> Macs with Apple Silicon (M1/M2/M3/M4) need the <strong>ARM64</strong> files;
+          older Intel Macs need <strong>x64</strong>. Not sure? Apple menu → <em>About This Mac</em> tells you which chip you have.
+        </p>
+      </div>
+    </section>
+
+    <!-- ================================ FAQ ================================= -->
+    <section class="section-pad" id="faq">
+      <div class="wrap">
+        <header class="section-head reveal">
+          <span class="kicker">FAQ</span>
+          <h2>Questions, answered</h2>
+        </header>
+        <div class="faq-list reveal">
+          <details class="faq-item">
+            <summary>What is Windcros?
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-body">Windcros is a free, open-source desktop browser built on Electron (Chromium). It focuses on split-screen browsing, deep customization of the whole interface, and fun extras like live Discord Rich Presence — while keeping real, state-preserving web tabs.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Which operating systems are supported?
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-body">Windows (x64), macOS (Intel x64 and Apple Silicon ARM64) and Linux (x64, via .deb, AppImage or tarball). Installers for every platform are attached to each release.</p>
+          </details>
+          <details class="faq-item">
+            <summary>How do I install Windcros?
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-body">Grab the right file from the <a href="#download">download section</a> above and follow the per-platform note there. Windows runs an installer, macOS mounts a .dmg, and Linux offers .deb, AppImage or tarball.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Is Windcros open source?
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-body">Yes — the full source code is public on GitHub under the <a href="https://github.com/Samiyyan/windcros/blob/main/LICENSE" target="_blank" rel="noopener">MIT license</a>. You can build it yourself with Node.js: <code>npm install</code>, then <code>npm start</code>.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Where can I report bugs or request features?
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-body">Open an issue on <a href="https://github.com/Samiyyan/windcros/issues" target="_blank" rel="noopener">GitHub Issues</a>, or bring it to the <a href="https://discord.gg/2d7E8vAJMv" target="_blank" rel="noopener">Windcros Discord</a> where you can talk to the developer directly.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Where can I find the latest version?
+              <svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </summary>
+            <p class="faq-body">Everything ships on <a href="https://github.com/Samiyyan/windcros/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>. Windcros also checks for new releases on its own and lets you know when an update is available.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- =============================== FOOTER ================================ -->
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="#top">
+            <img src="assets/icon-64.png" alt="Windcros logo" width="30" height="30">
+            Windcros
+          </a>
+          <p>The open-source desktop browser with split-screen tabs, deep customization and live Discord Rich Presence.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Product</h4>
+          <ul>
+            <li><a href="#features">Features</a></li>
+            <li><a href="#showcase">Showcase</a></li>
+            <li><a href="#download">Download</a></li>
+            <li><a href="#faq">FAQ</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Project</h4>
+          <ul>
+            <li><a href="https://github.com/Samiyyan/windcros" target="_blank" rel="noopener">GitHub repository</a></li>
+            <li><a href="https://github.com/Samiyyan/windcros/releases/latest" target="_blank" rel="noopener">Latest release</a></li>
+            <li><a href="https://github.com/Samiyyan/windcros/issues" target="_blank" rel="noopener">Issue tracker</a></li>
+            <li><a href="https://github.com/Samiyyan/windcros/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Community</h4>
+          <ul>
+            <li><a href="https://discord.gg/2d7E8vAJMv" target="_blank" rel="noopener">Discord</a></li>
+            <li><a href="https://github.com/Samiyyan/windcros/stargazers" target="_blank" rel="noopener">Star on GitHub</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>&copy; 2026 Windcros contributors. Released under the MIT License.</span>
+        <span>Windcros is not affiliated with Microsoft, Google or Apple.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

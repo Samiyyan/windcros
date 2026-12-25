@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Page not found — Windcros</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/icon-64.png">
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .notfound {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 40px 20px;
+    }
+    .notfound img { width: 72px; height: 72px; border-radius: 18px; margin-bottom: 26px; }
+    .notfound h1 { font-size: clamp(30px, 5vw, 52px); letter-spacing: -0.03em; margin: 0; }
+    .notfound p { color: var(--muted); margin: 14px 0 30px; max-width: 420px; }
+  </style>
+</head>
+<body>
+  <div class="atmosphere" aria-hidden="true"><div class="grid-lines"></div></div>
+  <main class="notfound">
+    <img src="assets/icon-64.png" alt="Windcros logo">
+    <h1>Lost this tab?</h1>
+    <p>Even browsers end up on pages that don't exist. Let's get you back somewhere useful.</p>
+    <div class="hero-cta">
+      <a class="btn btn-primary" href="index.html">Back to the home page</a>
+      <a class="btn btn-ghost" href="https://github.com/Samiyyan/windcros" target="_blank" rel="noopener">GitHub repository</a>
+    </div>
+  </main>
+</body>
+</html>
