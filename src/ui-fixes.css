@@ -147,3 +147,64 @@
     animation: none;
   }
 }
+
+/* ------------------------------- Notepad area ------------------------------ */
+/* The home page's permanently visible Notepad panel is collapsed; the
+   "Open Notepad" button (injected by ui-fixes.js) opens it as a floating
+   card. Selectors only — React-managed DOM is never touched. */
+
+div.z-10:has(> div > div.wc-glass > textarea[placeholder^="Write notes"]) {
+  display: none;
+}
+
+body.wc-notepad-open::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(8, 10, 18, 0.45);
+}
+
+body.wc-notepad-open div.z-10:has(> div > div.wc-glass > textarea[placeholder^="Write notes"]) {
+  display: block !important;
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 70;
+  width: min(720px, calc(100vw - 40px));
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+body.wc-notepad-open div.z-10:has(> div > div.wc-glass > textarea[placeholder^="Write notes"]) .wc-glass {
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
+}
+
+#wc-notepad-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 80;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  background: #2563eb;
+  border: none;
+  border-radius: 999px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+}
+
+#wc-notepad-fab:hover {
+  background: #1d4ed8;
+}
+
+#wc-notepad-fab[hidden] {
+  display: none;
+}

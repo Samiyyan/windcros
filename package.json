@@ -1,7 +1,7 @@
 {
   "name": "windcros",
   "productName": "Windcros",
-  "version": "6.0.0",
+  "version": "6.8.0",
   "description": "Windcros is a fast, open-source browser with split-screen tabs, live Discord Rich Presence, and deep customization.",
   "main": "electron/main.js",
   "author": {

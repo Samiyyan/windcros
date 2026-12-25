@@ -41,6 +41,8 @@ let mainWindow = null;
 let permissionDefaults = { camera: 'ask', microphone: 'ask', geolocation: 'ask', notifications: 'ask', clipboard: 'ask', autoplay: 'allow' };
 let sitePermissions = {};
 const sessionDecisions = new Map(); // "host|permission" -> boolean (remembered until quit)
+const pendingDecisions = new Map(); // "host|permission" -> in-flight prompt, so parallel requests share one dialog
+const permissionNouns = { ipAddress: 'know your IP address' };
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -148,18 +150,24 @@ async function decide(host, keys) {
       if (!sessionDecisions.get(cacheKey)) return false;
       continue;
     }
-    const { response } = await dialog.showMessageBox(mainWindow, {
-      type: 'question',
-      buttons: ['Allow', 'Block'],
-      defaultId: 1,
-      cancelId: 1,
-      title: 'Site permission',
-      message: `${host || 'This site'} wants to use your ${key}.`,
-      detail: 'You can change this anytime in Windcros settings.',
-    });
-    const allowed = response === 0;
-    sessionDecisions.set(cacheKey, allowed);
-    if (!allowed) allAllowed = false;
+    let pending = pendingDecisions.get(cacheKey);
+    if (!pending) {
+      pending = dialog.showMessageBox(mainWindow, {
+        type: 'question',
+        buttons: ['Allow', 'Block'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Site permission',
+        message: `${host || 'This site'} wants to ${permissionNouns[key] || `use your ${key}`}.`,
+        detail: 'You can change this anytime in Windcros settings.',
+      }).then(({ response }) => {
+        const allowed = response === 0;
+        sessionDecisions.set(cacheKey, allowed);
+        return allowed;
+      }).catch(() => false).finally(() => pendingDecisions.delete(cacheKey));
+      pendingDecisions.set(cacheKey, pending);
+    }
+    if (!(await pending)) allAllowed = false;
   }
   return allAllowed;
 }
@@ -178,6 +186,44 @@ function setupPermissions(ses) {
     if (keys === null) return true;
     const host = hostOf(requestingOrigin || '');
     return keys.every((key) => valueFor(host, key) === 'allow' || sessionDecisions.get(`${host}|${key}`) === true);
+  });
+}
+
+// --------------------------- IP address protection --------------------------
+// Sites that probe the visitor's public IP (IP-echo / IP-lookup services) get
+// the same Allow/Block prompt as camera or location. Blocked requests are
+// cancelled, so the site never sees the answer.
+const IP_CHECK_HOSTS = [
+  'ipify.org', 'icanhazip.com', 'ifconfig.me', 'ifconfig.co', 'ipinfo.io',
+  'ip-api.com', 'ipapi.co', 'ip.sb', 'ipwho.is', 'ip.me', 'ipdata.co',
+  'ip2location.com', 'ip2location.io', 'my-ip.io', 'whatismyip.com',
+  'whatismyipaddress.com', 'wtfismyip.com', 'checkip.amazonaws.com',
+  'api.bigdatacloud.net', 'ipgeolocation.io', 'ipregistry.co',
+  'geolocation-db.com', 'ipvoid.com', 'ip.guide',
+];
+
+function isIpCheckUrl(url) {
+  let parsed;
+  try { parsed = new URL(url); } catch { return false; }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  if (IP_CHECK_HOSTS.some((entry) => host === entry || host.endsWith(`.${entry}`))) return true;
+  // Cloudflare's Trace endpoint reports the visitor's IP.
+  return /(^|\.)cloudflare\.com$/.test(host) && parsed.pathname.startsWith('/cdn-cgi/trace');
+}
+
+function setupIpProtection(ses) {
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    const contents = details.webContents;
+    // Only gate real page traffic (tabs), never the app shell's own requests.
+    if (!contents || contents.isDestroyed() || contents.getType() !== 'webview' || !isIpCheckUrl(details.url)) {
+      callback({});
+      return;
+    }
+    const pageHost = hostOf(contents.getURL() || '') || hostOf(details.url);
+    decide(pageHost, ['ipAddress'])
+      .then((allowed) => callback({ cancel: !allowed }))
+      .catch(() => callback({}));
   });
 }
 
@@ -654,12 +700,25 @@ function setupIpc() {
 //   WINDCROS_CAPTURE=<output-dir> npm start
 async function captureScreenshots(dir) {
   await fs.promises.mkdir(dir, { recursive: true });
+  // Unattended run: auto-answer permission-style dialogs and log them, so the
+  // IP-address prompt path is exercised without a human clicking Allow.
+  dialog.showMessageBox = (...args) => {
+    const options = args.find((a) => a && typeof a === 'object' && a.message) || {};
+    console.log(`[ip-guard] dialog shown: ${options.message}`);
+    return Promise.resolve({ response: 0 });
+  };
+  // Count every webview page load so the capture log doubles as a regression
+  // check: switching back to an open tab must NOT increase the counter.
+  let webviewLoads = 0;
+  app.on('web-contents-created', (_event, contents) => {
+    if (contents.getType() === 'webview') contents.on('did-start-loading', () => { webviewLoads += 1; });
+  });
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const shot = async (name) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const image = await mainWindow.webContents.capturePage();
     await fs.promises.writeFile(path.join(dir, name), image.toPNG());
-    console.log(`[capture] ${name}`);
+    console.log(`[capture] ${name} (webview page loads so far: ${webviewLoads})`);
   };
   const tabCount = async () => Number(await mainWindow.webContents
     .executeJavaScript('document.querySelectorAll("[data-tab-id]").length').catch(() => 0));
@@ -681,14 +740,46 @@ async function captureScreenshots(dir) {
 
   await wait(3500);                                  // home page settled
   await shot('01-home.png');
+  // The Notepad panel now opens through the "Open Notepad" button.
+  await mainWindow.webContents.executeJavaScript(
+    `(() => { const fab = document.getElementById('wc-notepad-fab'); if (fab) fab.click(); })()`,
+  ).catch(() => {});
+  await wait(1200);
+  await shot('02-notepad-open.png');
+  await mainWindow.webContents.executeJavaScript(
+    `(() => { const fab = document.getElementById('wc-notepad-fab'); if (fab) fab.click(); })()`,
+  ).catch(() => {});
+  await wait(600);
   let count = await tabCount();
   count = await openAndAwait('https://github.com/Samiyyan/windcros', count);
-  await shot('02-github.png');
+  await shot('03-github.png');
   count = await openAndAwait('windcros://settings', count);
   await wait(1500);
-  await shot('03-settings.png');
+  await shot('04-settings.png');
   count = await openAndAwait('https://en.wikipedia.org/wiki/Web_browser', count);
-  await shot('04-wikipedia.png');
+  await shot('05-wikipedia.png');
+  // Switch back to the GitHub tab: the load counter must stay put (no reload).
+  await mainWindow.webContents.executeJavaScript(
+    `(() => { const tab = document.querySelectorAll('[data-tab-id]')[1]; if (tab) tab.click(); })()`,
+  ).catch(() => {});
+  await wait(4000);
+  await shot('06-switch-back.png');
+  // Drag the Wikipedia tab onto the GitHub tab: the strip order should change.
+  await mainWindow.webContents.executeJavaScript(`(() => {
+    const tabs = document.querySelectorAll('[data-tab-id]');
+    if (tabs.length >= 4) {
+      const data = new DataTransfer();
+      tabs[3].dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data }));
+      tabs[1].dispatchEvent(new DragEvent('dragover', { bubbles: true, dataTransfer: data }));
+      tabs[1].dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: data }));
+    }
+  })()`).catch(() => {});
+  await wait(1500);
+  await shot('07-reordered.png');
+  // Open an IP-echo service: the IP-address prompt must fire before it loads.
+  count = await openAndAwait('https://api.ipify.org?format=json', count);
+  await wait(2500);
+  await shot('08-ip-guard-allow.png');
   app.quit();
 }
 
@@ -707,8 +798,9 @@ function createWindow() {
   });
   mainWindow.setMenuBarVisibility(false);
   mainWindow.once('ready-to-show', () => {
+    if (process.env.WINDCROS_CAPTURE) mainWindow.setPosition(-32000, 0); // off-screen: unattended capture
     mainWindow.show();
-    // Dev utility: WINDCROS_CAPTURE=<dir> npm start  → captures UI screenshots.
+    // Dev utility: WINDCROS_CAPTURE=<dir> npm start -> captures UI screenshots.
     if (process.env.WINDCROS_CAPTURE) captureScreenshots(process.env.WINDCROS_CAPTURE).catch(() => {});
   });
   mainWindow.on('closed', () => { mainWindow = null; });
@@ -769,6 +861,7 @@ app.whenReady().then(() => {
   const ses = session.defaultSession;
   setupFrameFriendlySession(ses);
   setupPermissions(ses);
+  setupIpProtection(ses);
   setupDownloads(ses);
   setupIpc();
   createWindow();
