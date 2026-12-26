@@ -9,7 +9,7 @@
 const { env, getAdminClient } = require('../../../lib/shared');
 const { exchangeOAuthCode, getAuthenticatedUser } = require('../../../lib/gh-core');
 const { createSession, sessionCookieHeader } = require('../../../lib/session');
-const { consumeState } = require('../../../lib/oauth-state');
+const { consumeState, clearStateCookie } = require('../../../lib/oauth-state');
 
 module.exports = async function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
@@ -17,6 +17,7 @@ module.exports = async function handler(req, res) {
   const code = url.searchParams.get('code');
   const errorParam = url.searchParams.get('error');
   const appUrl = env('APP_URL', '/');
+  res.setHeader('Set-Cookie', clearStateCookie());
 
   if (errorParam || !code) {
     res.writeHead(302, { Location: `${appUrl}?oauth=error` });
@@ -26,7 +27,7 @@ module.exports = async function handler(req, res) {
 
   try {
     // 1) Verify OAuth state (login CSRF). Must be one we issued recently.
-    const issued = consumeState(state);
+    const issued = consumeState(state, req.headers.cookie);
     if (!issued) {
       res.writeHead(302, { Location: `${appUrl}?oauth=error` });
       res.end();
