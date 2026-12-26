@@ -3,7 +3,7 @@
   "version": 2,
   "framework": null,
   "functions": {
-    "plugins-platform/api/**/*.js": { "runtime": "nodejs20.x" }
+    "plugins-platform/api/**/*.js": { "runtime": "nodejs@20.x" }
   },
   "routes": [
     { "src": "^/plugins-platform/(css|js|assets|vendor)/(.*)$", "dest": "/plugins-platform/public/$1/$2" },

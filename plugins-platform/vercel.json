@@ -2,7 +2,7 @@
   "version": 2,
   "framework": null,
   "functions": {
-    "api/**/*.js": { "runtime": "nodejs20.x" }
+    "api/**/*.js": { "runtime": "nodejs@20.x" }
   },
   "routes": [
     { "src": "/assets/(.*)", "dest": "/public/assets/$1" },
