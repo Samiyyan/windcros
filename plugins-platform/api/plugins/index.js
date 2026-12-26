@@ -57,9 +57,12 @@ module.exports = async function handler(req, res) {
       }).select('*').single();
       if (error) return res.status(400).json({ error: error.message });
 
+      // Supabase query builders are thenable but do not expose Promise.catch().
+      // The activity trail is best-effort, so await the result and ignore its
+      // returned error object instead of chaining .catch().
       await admin.from('activity').insert({
         developer_id: profile.id, plugin_id: pluginId, action: 'created', detail: { name },
-      }).catch(() => {});
+      });
 
       return res.status(201).json(data);
     }

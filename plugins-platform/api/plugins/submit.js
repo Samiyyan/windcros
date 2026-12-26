@@ -135,7 +135,7 @@ module.exports = async function handler(req, res) {
       state: pr.state,
       developer_id: profileIdOf(session, admin),
       created_at: new Date().toISOString(),
-    }, { onConflict: 'plugin_id' }).catch(() => {});
+    }, { onConflict: 'plugin_id' });
 
     // Ensure a workspace row exists so the dashboard's "My Plugins" lists it
     // even on a first submission (when the developer submitted without first
@@ -151,7 +151,7 @@ module.exports = async function handler(req, res) {
       entry: 'main.py',
       branch: headBranch,
       status: 'pr_open',
-    }, { onConflict: 'developer_id,plugin_id' }).catch(() => {});
+    }, { onConflict: 'developer_id,plugin_id' });
 
     return res.status(201).json({
       ok: true,

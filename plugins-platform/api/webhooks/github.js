@@ -71,7 +71,7 @@ module.exports = async function handler(req, res) {
           state: merged ? 'merged' : (state === 'closed' ? 'closed' : state),
           merge_commit_sha: merged ? mergeCommitSha : null,
           updated_at: new Date().toISOString(),
-        }, { onConflict: 'plugin_id' }).catch(() => {});
+        }, { onConflict: 'plugin_id' });
 
         if (merged) {
           // Verify the merge actually happened and the merged ref contains the
@@ -89,7 +89,7 @@ module.exports = async function handler(req, res) {
           await admin.from('plugins').update({
             status: published ? 'published' : 'merged_pending_catalog',
             published_at: published ? new Date().toISOString() : null,
-          }).eq('plugin_id', pluginId).catch(() => {});
+          }).eq('plugin_id', pluginId);
         }
       }
     }
