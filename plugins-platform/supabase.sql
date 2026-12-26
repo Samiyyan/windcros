@@ -38,6 +38,21 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
+-- Older deployments linked profiles to Supabase Auth with auth_user_id.
+-- GitHub OAuth is now the identity source, so keep any legacy column optional
+-- until old rows or dependent database objects are migrated separately.
+do $$
+begin
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'profiles'
+      and column_name = 'auth_user_id'
+  ) then
+    alter table public.profiles alter column auth_user_id drop not null;
+  end if;
+end $$;
+
 -- ---------------------------------------------------------------
 -- 2. plugin_workspaces — metadata about a developer's plugin draft.
 --    The actual files live on GitHub under src/plugins/<id>; this table tracks

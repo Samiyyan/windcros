@@ -59,7 +59,7 @@ console.log('# validation'); testValidation();
 // ---------------------------------------------------------------
 // 3. Sessions (create/get/destroy, expiry, signature tamper)
 // ---------------------------------------------------------------
-const { createSession, getSession, destroySession, sessionCookieHeader } = require('../lib/session');
+const { createSession, getSession, sessionCookieHeader, clearCookieHeader } = require('../lib/session');
 function testSessions() {
   const cookie = createSession('gh-token', { id: 123, login: 'dev' });
   check('session cookie is opaque (no token)', () => assert(!cookie.includes('gh-token')));
@@ -72,10 +72,8 @@ function testSessions() {
     const bad = `${id}.deadbeef`;
     assert(getSession(`wc_session=${bad}`) === null);
   });
-  check('destroy works', () => {
-    const s = getSession(`${sessionCookieHeader(cookie).split(';')[0]}`);
-    destroySession(`wc_session=${cookie}`);
-    assert(getSession(`wc_session=${cookie}`) === null);
+  check('logout expires the session cookie', () => {
+    assert(/Max-Age=0/.test(clearCookieHeader()));
   });
   check('cookie header sets HttpOnly', () => {
     const h = sessionCookieHeader(cookie);

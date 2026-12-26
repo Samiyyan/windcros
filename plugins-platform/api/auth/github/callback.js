@@ -75,7 +75,7 @@ module.exports = async function handler(req, res) {
 
     // 5) Set HttpOnly session cookie.
     const cookie = createSession(githubToken, ghUser);
-    res.setHeader('Set-Cookie', [sessionCookieHeader(cookie)]);
+    res.setHeader('Set-Cookie', [clearStateCookie(), sessionCookieHeader(cookie)]);
     res.writeHead(302, { Location: `${portalUrl}?oauth=ok` });
     res.end();
   } catch (err) {
