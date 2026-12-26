@@ -169,7 +169,13 @@ window.WCPlatform = (() => {
       const token = auth.getToken();
       if (!token) return { data: { user: null } };
       const r = await jsonRequest('GET', '/auth/v1/user', { token });
-      return { data: r.ok ? r.data : { user: null } };
+      // Supabase's REST /auth/v1/user returns the user claims at the TOP level
+      // (email, id, role, user_metadata, ...) — not wrapped in a `user` key.
+      // Normalize both shapes so callers always see { data: { user } }.
+      if (!r.ok) return { data: { user: null } };
+      const body = r.data;
+      const user = (body && body.user) || (body && (body.id || body.email) ? body : null);
+      return { data: { user } };
     },
     getToken: () => sessionStorage.getItem('wc_platform_token') || '',
   };
