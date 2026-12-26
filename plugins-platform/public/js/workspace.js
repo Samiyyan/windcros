@@ -834,6 +834,7 @@ async function boot() {
   }
 
   $('#gate').hidden = true;
+  $('#app').hidden = false;
   $('#initial-loading').hidden = true;
   $('#ws-body').hidden = false;
   $('#ws-id').textContent = state.pluginId;
