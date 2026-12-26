@@ -10,7 +10,7 @@
     { "src": "/js/(.*)", "dest": "/public/js/$1" },
     { "src": "/vendor/(.*)", "dest": "/public/vendor/$1" },
     { "src": "/developer", "dest": "/developer.html" },
-    { "src": "/workspace", "dest": "/developer.html" },
+    { "src": "/workspace", "dest": "/workspace.html" },
     { "src": "/api/(.*)", "continue": true }
   ],
   "cleanUrls": true,

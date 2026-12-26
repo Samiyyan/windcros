@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Windcros Plugin Workspace</title>
+  <meta name="description" content="Edit your plugin files and submit a pull request for the Windcros browser.">
+  <link rel="icon" type="image/png" href="assets/icon-64.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/platform.css">
+  <style>
+    /* ============ workspace-specific ============ */
+    .ws-shell { display:flex; flex-direction:column; height:100vh; overflow:hidden; }
+    .topbar .inner { height:auto; min-height:60px; padding:10px 0; }
+
+    .ws-title { display:flex; flex-direction:column; min-width:0; margin-left:4px; }
+    .ws-title strong { font-family:var(--font-display); font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .ws-title .sub { font-size:11.5px; color:var(--muted); font-family:ui-monospace,Menlo,monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+    .save-chip { display:inline-flex; align-items:center; gap:7px; font-size:12.5px; color:var(--muted); padding:6px 12px; border-radius:999px; border:1px solid var(--border); background:var(--surface); }
+    .save-chip .sd { width:8px;height:8px;border-radius:50%; background:#64748b; transition:background .2s; }
+    .save-chip.saved .sd { background:var(--green); box-shadow:0 0 8px rgba(52,211,153,.6); }
+    .save-chip unsaved .sd { background:var(--amber); }
+    .save-chip.dirty .sd { background:var(--amber); }
+
+    .ws-body { flex:1; display:grid; grid-template-columns: 270px 1fr; gap:16px; min-height:0; padding:16px 20px 20px; overflow:hidden; }
+    .col-side { display:flex; flex-direction:column; min-height:0; gap:10px; }
+    .col-main { display:flex; flex-direction:column; min-width:0; min-height:0; gap:12px; }
+
+    /* file explorer */
+    .explorer { border:1px solid var(--border); border-radius:12px; background:rgba(15,18,28,.55); display:flex; flex-direction:column; min-height:0; flex:1; }
+    .explorer .head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:11px 14px; border-bottom:1px solid var(--border); }
+    .explorer .head .t { font-size:12px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--muted); }
+    .explorer .tree { flex:1; overflow:auto; padding:8px 8px 12px; font-family:ui-monospace,Menlo,monospace; font-size:13px; }
+    .explorer .file { display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:8px; cursor:pointer; color:#cbd5e1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; user-select:none; }
+    .explorer .file:hover { background:var(--surface-hover); }
+    .explorer .file.active { background:var(--accent-soft); color:#e0e7ff; }
+    .explorer .file .nm { overflow:hidden; text-overflow:ellipsis; }
+    .explorer .file .grow2 { flex:1; min-width:0; }
+    .explorer .del { opacity:0; transition:opacity .14s; color:var(--muted); padding:2px 4px; border-radius:6px; display:inline-flex; }
+    .explorer .file:hover .del { opacity:1; }
+    .explorer .del:hover { color:var(--red); background:var(--red-soft); }
+    .tree-folder { font-weight:600; color:var(--muted); display:flex; align-items:center; gap:7px; padding:4px 8px; margin-top:6px; font-size:12.5px; text-transform:uppercase; letter-spacing:.03em; }
+    .tree-folder .fi { opacity:.7; }
+
+    .explorer-actions { border-top:1px solid var(--border); padding:10px; display:flex; gap:8px; flex-wrap:wrap; }
+    .explorer-actions .btn-sm { flex:1; }
+
+    /* right card: manifest form + validation */
+    .card.ws-card { padding:18px; }
+    .card h3 { font-size:14px; margin-bottom:4px; }
+    .card .hint { font-size:12.5px; color:var(--muted); margin-bottom:12px; }
+    .ws-tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+    .ws-tabs button { padding:7px 13px; border-radius:10px; border:1px solid var(--border); background:var(--surface); color:var(--muted); font-size:13px; font-weight:600; cursor:pointer; transition:all .14s; }
+    .ws-tabs button:hover { color:var(--ink); border-color:var(--border-strong); }
+    .ws-tabs button.active { background:var(--accent-soft); color:#e0e7ff; border-color:var(--border-strong); }
+
+    /* manifest form */
+    .mform { display:grid; gap:12px; }
+    .mform .checks { display:grid; grid-template-columns:repeat(2,1fr); gap:4px 10px; }
+    .mform label.check { display:flex; align-items:center; gap:9px; font-size:13.5px; color:var(--ink); padding:6px 9px; border:1px solid var(--border); border-radius:10px; cursor:pointer; transition:border-color .14s, background .14s; }
+    .mform label.check:hover { border-color:var(--border-strong); }
+    .mform label.check input { accent-color:var(--accent); }
+    .mform .form-row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+
+    /* editor */
+    .editor-host { position:relative; flex:1; min-height:0; border:1px solid var(--border); border-radius:12px; overflow:hidden; background:#0f1220; }
+    #editor { position:absolute; inset:0; }
+    .editor-toolbar { display:flex; align-items:center; gap:10px; padding:9px 4px; }
+    .editor-toolbar .path { font-family:ui-monospace,Menlo,monospace; font-size:12.5px; color:var(--muted); }
+    .editor-toolbar .lang { margin-left:auto; font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.03em; }
+    .muted-badge { font-size:12.5px; color:var(--muted); }
+
+    /* fallback textarea editor with line numbers */
+    .ta-shell { position:absolute; inset:0; display:flex; }
+    .gutter { width:52px; flex-shrink:0; background:#0d0f1a; border-right:1px solid var(--border); overflow:hidden; font-family:ui-monospace,Menlo,monospace; font-size:13px; line-height:1.5; color:#4b5268; text-align:right; padding:14px 10px 0 0; user-select:none; }
+    #fallback-editor { flex:1; min-width:0; background:#0f1220; color:#e6e9f2; border:0; outline:0; resize:none; padding:14px; font-family:ui-monospace,Menlo,monospace; font-size:13px; line-height:1.5; white-space:pre; overflow:auto; tab-size:2; }
+
+    /* validation panel */
+    .validate { border:1px solid var(--border); border-radius:12px; background:rgba(15,18,28,.4); max-height:220px; overflow:auto; }
+    .validate .head { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; border-bottom:1px solid var(--border); font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+    .validate .head .count { font-size:12px; }
+    .validate .count-ok { color:var(--green); }
+    .validate .count-err { color:var(--red); }
+    .validate ul { list-style:none; margin:0; padding:4px 0; }
+    .validate li { display:flex; gap:9px; padding:5px 14px; font-size:13px; color:#cbd5e1; align-items:flex-start; }
+    .validate li .ic { flex-shrink:0; font-weight:700; width:16px; text-align:center; }
+    .validate li .warn .ic { color:var(--amber); }
+    .validate li .error .ic { color:var(--red); }
+    .validate li .ok .ic { color:var(--green); }
+    .validate li .warn, .validate li.error { color:#fbbf24; }
+    .validate li.error { color:#fecaca; }
+    .validate li.ok { color:#94a3b8; }
+    .validate .empty-ok { padding:10px 14px; font-size:13px; color:var(--green); display:flex; gap:8px; align-items:center; }
+
+    /* preview card */
+    .preview-card { border:1px solid var(--border); border-radius:14px; background:linear-gradient(180deg, rgba(255,255,255,.05), rgba(255,255,255,.015)); padding:18px; }
+    .preview-card .logo { width:46px;height:46px;border-radius:12px;background:var(--accent-soft);color:#c7d2fe;display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-weight:700;font-size:20px; margin-bottom:12px; }
+    .preview-card h4 { font-size:17px; margin-bottom:2px; }
+    .preview-card .pid { font-family:ui-monospace,Menlo,monospace; font-size:12px; color:var(--muted); margin-bottom:10px; }
+    .preview-card .pv { font-size:12px; color:var(--muted); margin-bottom:10px; }
+    .preview-card .desc { font-size:13.5px; color:var(--muted); margin-bottom:12px; }
+    .preview-card .perms { display:flex; flex-wrap:wrap; gap:6px; }
+    .preview-card .perm { font-size:11px; color:#c7d2fe; background:var(--accent-soft); border:1px solid var(--border); padding:3px 9px; border-radius:999px; }
+    .preview-card .perm-none { font-size:12px; color:var(--muted); }
+
+    /* success panel overlay */
+    .success-overlay { position:fixed; inset:0; z-index:300; background:rgba(11,13,19,.72); backdrop-filter:blur(6px); display:flex; align-items:center; justify-content:center; padding:24px; }
+    .success-card { width:min(460px,100%); text-align:center; }
+    .success-card .big-check { width:64px;height:64px;border-radius:50%;background:var(--green-soft);color:#6ee7b7;display:flex;align-items:center;justify-content:center;margin:0 auto 16px; }
+    .success-card h2 { margin-bottom:8px; }
+    .success-card .psub { color:var(--muted); font-size:14px; margin-bottom:20px; }
+    .success-card .row2 { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; }
+
+    /* asset upload button */
+    .btn-broad { width:100%; }
+
+    /* auth gate (reused) */
+    .gate-shell { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
+    .gate-card { width:min(440px,100%); text-align:center; }
+    .gate-logo { width:60px;height:60px;border-radius:16px; margin:0 auto 18px; border:1px solid var(--border-strong); box-shadow:0 18px 50px rgba(79,70,229,.35); }
+    .gate-card h1 { font-size:26px; margin-bottom:8px; }
+    .gate-sub { color:var(--muted); font-size:14px; margin-bottom:22px; }
+
+    /* the workspace content is hidden until signed-in + loaded */
+    [hidden]{display:none!important;}
+
+    @media (max-width:860px){
+      .ws-body { grid-template-columns:1fr; overflow:auto; height:auto; }
+      .ws-shell { height:auto; min-height:100vh; }
+      .col-side { min-height:220px; }
+      .col-main { min-height:420px; }
+      .editor-host { min-height:380px; }
+    }
+    @media (max-width:700px){
+      .ws-body { padding:12px 12px 16px; }
+      .mform .form-row { grid-template-columns:1fr; }
+      .mform .checks { grid-template-columns:1fr; }
+      .topbar .inner { gap:10px; }
+      .save-chip { font-size:11.5px; padding:5px 9px; }
+      .save-chip span { display:none; }
+      .ws-title .sub { max-width:120px; }
+    }
+  </style>
+</head>
+<body>
+<div class="atmosphere" aria-hidden="true"></div>
+
+<!-- ============================== AUTH GATE ============================== -->
+<main class="gate-shell" id="gate" hidden>
+  <div class="card gate-card">
+    <img class="gate-logo" src="assets/icon-64.png" alt="Windcros">
+    <h1>Plugin Workspace</h1>
+    <p class="gate-sub">Sign in with GitHub to edit and submit your plugin as a pull request.</p>
+    <button class="btn btn-primary btn-lg" id="signin-btn" style="width:100%">
+      <span style="display:flex;align-items:center;justify-content:center;gap:10px">
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+        Sign in with GitHub
+      </span>
+    </button>
+    <div id="gate-error" class="alert alert-error" hidden></div>
+    <p class="muted small" style="margin-top:16px">You'll only ever be asked for GitHub permissions. No tokens live in this page.</p>
+  </div>
+</main>
+
+<!-- ============================== WORKSPACE ============================== -->
+<div id="app" hidden>
+  <div class="ws-shell">
+    <header class="topbar">
+      <div class="wrap inner">
+        <a class="brand" href="developer.html" title="Back to dashboard">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent)"><path d="M15 18l-6-6 6-6"/></svg>
+        </a>
+        <div class="ws-title">
+          <strong id="ws-name">Plugin</strong>
+          <span class="sub" id="ws-id">loading…</span>
+        </div>
+        <div class="row" style="margin-left:auto; gap:10px">
+          <span class="save-chip" id="save-chip"><span class="sd"></span><span id="save-label">Saved</span></span>
+          <button class="btn btn-primary btn-sm" id="submit-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a18 18 0 0 1 18 0"/><path d="M12 3v9"/><path d="M12 12l-4 4M12 12l4 4"/></svg>
+            Submit Pull Request
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="initial-loading" class="loading"><span class="spinner"></span> Loading workspace…</div>
+    <div id="load-error" class="empty" hidden>
+      <div class="big" style="color:var(--red)">!</div>
+      <div id="load-error-msg">Could not load this workspace.</div>
+      <div class="row" style="justify-content:center; margin-top:16px">
+        <a class="btn btn-ghost btn-sm" href="developer.html">Back to dashboard</a>
+      </div>
+    </div>
+
+    <div class="ws-body" id="ws-body" hidden>
+      <!-- ============ SIDEBAR ============ -->
+      <aside class="col-side">
+        <div class="explorer">
+          <div class="head">
+            <span class="t">Files</span>
+            <span class="muted-badge" id="file-count">0</span>
+          </div>
+          <div class="tree" id="file-tree"><div class="loading" style="padding:20px"><span class="spinner"></span></div></div>
+          <div class="explorer-actions">
+            <input type="file" id="asset-input" accept="image/*" multiple hidden>
+            <button class="btn btn-ghost btn-sm" id="new-file-btn" title="Create a new file">+ File</button>
+            <button class="btn btn-ghost btn-sm" id="new-dir-btn" title="Create a new folder">+ Folder</button>
+            <button class="btn btn-ghost btn-sm btn-broad" id="upload-btn" title="Upload an image into assets/">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
+              Upload asset
+            </button>
+          </div>
+        </div>
+        <div class="muted small" style="padding:4px 6px; line-height:1.55">
+          Submitted as a pull request to <code>src/plugins/&lt;id&gt;/</code>. Assets are embedded as base64 text. Drafts autosave in this browser.
+        </div>
+      </aside>
+
+      <!-- ============ MAIN ============ -->
+      <div class="col-main">
+        <div class="editor-toolbar">
+          <span class="path" id="editor-path">select a file</span>
+          <span class="lang" id="editor-lang"></span>
+          <button class="btn btn-ghost btn-sm" id="rename-btn" hidden>Rename</button>
+          <button class="btn btn-ghost btn-sm" id="delete-btn" hidden>Delete</button>
+        </div>
+        <div class="editor-host" id="editor-host">
+          <div id="editor" hidden></div>
+          <div id="fallback-editor-wrap" hidden>
+            <div class="ta-shell">
+              <div class="gutter" id="gutter"></div>
+              <textarea id="fallback-editor" spellcheck="false" aria-label="Code editor"></textarea>
+            </div>
+          </div>
+          <div class="empty" id="editor-empty">
+            <div style="color:var(--accent)">‹ ›</div>
+            <div>Select a file from the explorer to start editing.</div>
+          </div>
+        </div>
+
+        <div id="manifest-panel" hidden>
+          <div class="card ws-card">
+            <div class="ws-tabs">
+              <button type="button" class="active" data-mtab="form">Manifest form</button>
+              <button type="button" data-mtab="validate">Validation</button>
+              <button type="button" data-mtab="preview">Store preview</button>
+            </div>
+
+            <div id="mform-wrap" class="mform">
+              <div class="form-row">
+                <div class="field">
+                  <label for="mf-id">ID</label>
+                  <input class="input" id="mf-id" placeholder="my-plugin-id" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="mf-name">Name</label>
+                  <input class="input" id="mf-name" placeholder="My Plugin" autocomplete="off">
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label for="mf-version">Version</label>
+                  <input class="input" id="mf-version" placeholder="0.1.0" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="mf-entry">Entry file</label>
+                  <input class="input" id="mf-entry" placeholder="main.py" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div class="field">
+                <label for="mf-desc">Short description</label>
+                <input class="input" id="mf-desc" placeholder="One line about what it does" autocomplete="off">
+              </div>
+              <div class="field">
+                <label>Permissions (apis)</label>
+                <div class="checks" id="perm-checks">
+                  <label class="check"><input type="checkbox" value="notifications"> notifications</label>
+                  <label class="check"><input type="checkbox" value="tabs"> tabs</label>
+                  <label class="check"><input type="checkbox" value="navigation"> navigation</label>
+                  <label class="check"><input type="checkbox" value="bookmarks"> bookmarks</label>
+                  <label class="check"><input type="checkbox" value="themes"> themes</label>
+                  <label class="check"><input type="checkbox" value="clipboard"> clipboard</label>
+                  <label class="check"><input type="checkbox" value="network"> network</label>
+                  <label class="check"><input type="checkbox" value="storage"> storage</label>
+                </div>
+              </div>
+              <p class="hint" style="margin:0">Edits here sync back into <code>manifest.json</code>. Field <code>id</code>, if left empty, keeps the value in the file.</p>
+            </div>
+
+            <div id="validation-panel" class="validate" hidden>
+              <div class="head"><span>Validation</span><span class="count" id="val-count"></span></div>
+              <ul id="val-list"></ul>
+            </div>
+
+            <div id="preview-panel" class="preview-card" hidden></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================== SUCCESS ============================== -->
+<div id="success-overlay-wrap" hidden></div>
+
+<div id="toast-wrap"></div>
+
+<script src="js/platform.js"></script>
+<script src="js/workspace.js"></script>
+</body>
+</html>

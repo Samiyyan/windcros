@@ -1,5 +1,19 @@
 'use strict';
-/* Windcros Developer Platform — developer portal controller. */
+/* Windcros Developer Portal — GitHub-first controller.
+ *
+ * GitHub is the source of truth. Sessions are handled server-side by
+ * WCPlatform.auth (HTTP-only cookie). No tokens in the browser, no email OTP,
+ * no password, no Supabase client.
+ *
+ * Routes consumed:
+ *   GET  /api/auth/me            identity (via WCPlatform.auth.me())
+ *   GET  /api/plugins            developer's plugin workspaces + PR refs
+ *   POST /api/plugins            create a draft workspace
+ *   POST /api/plugins/submit     create a PR
+ *   GET  /api/plugins/[id]       one workspace + its PR (best-effort)
+ *   GET  /api/plugins/public     published catalog (best-effort)
+ *   GET  /api/admin/overview     maintainer stats (best-effort)
+ */
 const P = window.WCPlatform;
 if (!P) { document.body.innerHTML = '<div style="padding:40px;color:#f87171">Platform client not loaded.</div>'; throw new Error('no platform'); }
 
@@ -8,317 +22,360 @@ const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 const esc = P.escapeHtml;
 
 const state = {
-  user: null,
-  plugin: null,       // currently open plugin workspace
-  files: {},          // path -> content
-  fileName: 'plugin.py',
-  saveTimer: null,
+  user: null,          // { github, profile, isOwner }
+  plugins: [],         // workspace rows from GET /api/plugins
+  catalogue: null,     // GET /api/plugins/public (may be null)
+  ownerOverview: null, // GET /api/admin/overview (may be null)
 };
 
-// ------------------------------ helpers -------------------------------
-function toast(m, t = 'info') { P.toast(m, t); }
+const VIEWS = ['overview', 'plugins', 'create', 'activity', 'docs'];
 
-function showView(name) {
-  ['overview', 'plugins', 'docs', 'workspace'].forEach((v) => { const el = $('#view-' + v); if (el) el.hidden = v !== name; });
-  $$('#nav-tabs a').forEach((a) => a.classList.toggle('active', a.dataset.view === name));
+/* Status values the backend may emit are normalized to a pill class. */
+const STATUS_PILL = {
+  draft: 'pill-draft',
+  pr_open: 'pill-submitted',
+  open: 'pill-submitted',
+  changes_requested: 'pill-changes_requested',
+  under_review: 'pill-changes_requested',
+  approved: 'pill-approved',
+  merged: 'pill-published',
+  merged_pending_catalog: 'pill-published',
+  published: 'pill-published',
+};
+function statusPill(status) {
+  const map = STATUS_PILL[status] || 'pill-draft';
+  return `<span class="pill ${map}"><span class="sd"></span>${esc(status || 'draft').replace(/_/g, ' ')}</span>`;
 }
 
-function statusPill(status) {
-  const map = { draft: 'pill-draft', submitted: 'pill-submitted', under_review: 'pill-under_review', changes_requested: 'pill-changes_requested', approved: 'pill-approved', rejected: 'pill-rejected', published: 'pill-published' };
-  return `<span class="pill ${map[status] || 'pill-draft'}"><span class="sd"></span>${esc(status).replace(/_/g, ' ')}</span>`;
+/* Colored status dot used in activity items. */
+const ACTIVITY_DOT = {
+  created: 'var(--muted)',
+  submitted: 'var(--accent)',
+  pr_opened: 'var(--accent)',
+  changes_requested: 'var(--amber)',
+  approved: 'var(--green)',
+  pr_merged: 'var(--green)',
+  published: 'var(--green)',
+};
+// ------------------------------ helpers -------------------------------
+function toast(m, t = 'info', title = '') { P.toast(m, t, title); }
+
+function showView(name) {
+  VIEWS.forEach((v) => { const el = $('#view-' + v); if (el) el.hidden = v !== name; });
+  $$('#nav-tabs a').forEach((a) => a.classList.toggle('active', a.dataset.view === name));
+  window.scrollTo({ top: 0 });
+}
+
+function isEmpty(v) { return v == null || v === '' || (Array.isArray(v) && v.length === 0); }
+
+function fromWorkspace(w) {
+  // Normalize a plugin_workspaces row into a card-friendly object.
+  return {
+    id: w.id,
+    plugin_id: w.plugin_id,
+    name: w.name || w.plugin_id,
+    description: w.description || w.short_description || '',
+    version: w.version || '0.1.0',
+    status: w.status || 'draft',
+    branch: w.branch || '',
+    pr_number: w.pr_number || null,
+    pr_url: w.pr_url || (w.pr && w.pr.pr_url) || null,
+  };
+}
+
+function workspaceLink(p) {
+  return `/workspace?plugin=${encodeURIComponent(p.plugin_id)}`;
+}
+
+/* Merge PR metadata on top of workspaces when the list route attaches it. */
+function decorate(plugin) {
+  const w = fromWorkspace(plugin);
+  const pr = plugin.pr || plugin.prs || null;
+  if (pr) {
+    if (!w.pr_url) w.pr_url = pr.pr_url || pr.html_url || null;
+    if (!w.pr_number) w.pr_number = pr.pr_number || pr.number || null;
+    if (pr.branch) w.branch = pr.branch;
+    // A present PR implies an open submission even if status didn't say so.
+    if (pr.state === 'open' && (w.status === 'draft' || !w.status)) w.status = 'pr_open';
+  }
+  return w;
 }
 
 function pluginCard(p) {
-  const logo = p.logo_url
-    ? `<img src="${esc(p.logo_url)}" alt="">`
-    : `<span class="ph">${esc((p.name || p.plugin_id || '?').charAt(0).toUpperCase())}</span>`;
-  const openWs = p.status === 'published'
-    ? `<a class="btn btn-ghost btn-sm" href="#view-plugins" data-open-ws="${esc(p.id)}">View</a>`
-    : `<a class="btn btn-ghost btn-sm" href="#view-workspace" data-open-ws="${esc(p.id)}">Open workspace</a>`;
+  const row = decorate(p);
+  const sub = []
+    .concat(row.plugin_id)
+    .concat('v' + row.version)
+    .concat(row.description || '')
+    .filter(Boolean).join(' · ');
+  const prLink = row.pr_url
+    ? `<a class="pill-link" href="${esc(row.pr_url)}" target="_blank" rel="noopener">
+         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>
+         PR #${esc(row.pr_number || '')}</a>`
+    : '';
+  const openWs = `<a class="btn btn-ghost btn-sm" href="${workspaceLink(row)}">Open workspace</a>`;
   return `<div class="plugin-row">
-    <div class="logo-box">${logo}</div>
-    <div class="grow">
-      <div class="row between">
-        <strong>${esc(p.name || p.plugin_id)}</strong>
-        ${statusPill(p.status)}
-      </div>
-      <div class="small muted">${esc(p.plugin_id)} · v${esc(p.version || '0.1.0')}${p.short_description ? ' · ' + esc(p.short_description) : ''}</div>
+    <div class="logo-box"><span class="ph">${esc((row.name || '?').charAt(0).toUpperCase())}</span></div>
+    <div class="meta grow">
+      <strong>${esc(row.name)}</strong>
+      <div class="sub">${esc(sub) || '&nbsp;'}</div>
     </div>
-    ${openWs}
+    ${prLink}
+    <span>${statusPill(row.status)}</span>
+    <div class="actions">${openWs}</div>
   </div>`;
 }
 
-// ------------------------------ auth -------------------------------
+const SVG_ACT = `<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 6 12 16 8 12 2 18"/><path d="M16 6h6v6"/></svg>`;
+
+// ------------------------------ data loading -------------------------------
 async function loadPlugins() {
-  const token = P.auth.getToken();
-  const { data } = await P.sb('plugins').select('*').order('updated_at', { ascending: false }).run(token).catch(() => ({ data: null }));
-  return Array.isArray(data) ? data : [];
+  const res = await P.api.call('GET', '/plugins');
+  if (res.ok) return Array.isArray(res.data) ? res.data : [];
+  if (res.status === 403 || res.status === 401) {
+    // Route may be admin-only in the running backend; show a clear state.
+    return [];
+  }
+  toast(`Could not load plugins (${res.status})`, 'error');
+  return [];
 }
 
-async function refreshDashboard() {
-  const plugins = await loadPlugins();
-  const counts = { total: plugins.length, draft: 0, submitted: 0, published: 0 };
-  plugins.forEach((p) => { if (['submitted','under_review'].includes(p.status)) counts.submitted++; else counts[p.status] = (counts[p.status] || 0) + 1; });
-  $('#stat-total').textContent = counts.total;
+async function loadCatalogue() {
+  // Best-effort: a published catalog may exist or not.
+  const res = await P.api.call('GET', '/plugins/public').catch(() => ({ ok: false }));
+  if (res.ok && Array.isArray(res.data)) return res.data;
+  return null;
+}
+
+async function loadOwnerOverview() {
+  // Only meaningful for the repo owner; silently ignore otherwise.
+  const res = await P.api.call('GET', '/admin/overview').catch(() => ({ ok: false }));
+  if (res.ok && res.data && res.data.counts) { state.ownerOverview = res.data; return true; }
+  return false;
+}
+
+// ------------------------------ rendering -------------------------------
+function renderHeader(user) {
+  const gh = (user.github || {});
+  $('#avatar').src = gh.avatar_url || '';
+  $('#greet-avatar').src = gh.avatar_url || '';
+  $('#whoami').textContent = gh.name || gh.login || 'signed in';
+  $('#greet-name').textContent = gh.name || gh.login || 'there';
+  $('#greet-login').textContent = gh.login || '';
+  const isOwner = Boolean(user.isOwner);
+  if (isOwner) { $('#owner-tag').hidden = false; $('#owner-tag-2').hidden = false; }
+}
+
+function countByStatus(plugins) {
+  const c = { draft: 0, pr_open: 0, pending: 0, merged: 0, published: 0 };
+  plugins.forEach((p) => {
+    const s = (p.status || 'draft');
+    if (s === 'draft') c.draft++;
+    else if (['pr_open', 'open', 'changes_requested', 'approved', 'under_review'].includes(s)) c.pr_open++;
+    else if (s === 'merged' || s === 'merged_pending_catalog' || s === 'published') c.merged++;
+    else c.pending++;
+  });
+  return c;
+}
+
+async function renderDashboard() {
+  state.plugins = await loadPlugins();
+  const list = state.plugins.map(decorate);
+  const counts = countByStatus(state.plugins);
+
   $('#stat-drafts').textContent = counts.draft;
-  $('#stat-submitted').textContent = counts.submitted;
-  $('#stat-published').textContent = counts.published;
-  $('#plugins-count').textContent = `${plugins.length} total`;
-  const recent = plugins.slice(0, 5);
-  $('#recent-list').innerHTML = recent.map(pluginCard).join('');
-  $('#recent-empty').hidden = recent.length > 0;
-  $('#plugins-list').innerHTML = plugins.map(pluginCard).join('');
-  $('#plugins-empty').hidden = plugins.length > 0;
-  state.plugins = plugins;
+  $('#stat-prs').textContent = counts.pr_open;
+  $('#stat-released').textContent = counts.merged;
+
+  const recent = list.slice(0, 5);
+  $('#overview-list').innerHTML = recent.map(pluginCard).join('');
+  $('#overview-empty').hidden = recent.length > 0;
+
+  $('#plugins-list').innerHTML = list.map(pluginCard).join('');
+  $('#plugins-empty').hidden = list.length > 0;
+
+  await loadCatalogue().then((c) => { state.catalogue = c; }).catch(() => { state.catalogue = null; });
+  await loadOwnerOverview();
+  renderMaintainer();
+  renderActivity();
 }
 
-async function loadNotifications() {
-  const token = P.auth.getToken();
-  const { data } = await P.sb('notifications').select('*').order('created_at', { ascending: false }).run(token).catch(() => ({ data: null }));
-  const list = $('#notif-list');
-  if (!Array.isArray(data) || !data.length) { list.innerHTML = `<div class="empty">No notifications</div>`; return; }
-  list.innerHTML = data.map((n) => `<div class="plugin-row"><div class="grow">${esc(n.title)}</div><span class="muted small">${new Date(n.created_at).toLocaleString()}</span></div>`).join('');
-}
+function renderMaintainer() {
+  const box = $('#maintainer-box');
+  // Only render for the repo owner. Source: isOwner flag if provided, else the
+  // data-owner attribute on <html>, else having a successful overview.
+  const isOwner = Boolean(state.user && (state.user.isOwner || ownAttrMatch()));
+  const overviewUsable = Boolean(state.ownerOverview);
+  const show = isOwner || overviewUsable;
+  box.hidden = !show;
+  if (!show) { box.innerHTML = ''; return; }
 
-// ------------------------------ workspace -------------------------------
-async function openWorkspace(pluginId) {
-  const plugins = await loadPlugins();
-  const plugin = plugins.find((p) => p.id === pluginId);
-  if (!plugin) { toast('Plugin not found', 'error'); return; }
-  state.plugin = plugin;
-  $('#ws-title').textContent = plugin.name || plugin.plugin_id;
-  $('#ws-id').textContent = plugin.plugin_id;
-  $('#ws-status').outerHTML = statusPill(plugin.status);
-  showView('workspace');
+  const oc = (state.ownerOverview && state.ownerOverview.counts) || {};
+  const openPrs = state.ownerOverview
+    ? ((oc.pending || 0) + (oc.byStatus ? (oc.byStatus.submitted || 0) + (oc.byStatus.under_review || 0) : 0))
+    : state.plugins.filter((p) => ['pr_open', 'open', 'changes_requested', 'under_review'].includes(p.status)).length;
 
-  // load files (plugin_files)
-  const token = P.auth.getToken();
-  const { data: files } = await P.sb('plugin_files').select('*').eq('plugin_id', plugin.id).list(token).catch(() => ({ data: [] }));
-  state.files = {};
-  (files || []).forEach((f) => { state.files[f.path] = f.content; });
-  if (!state.files['plugin.py']) {
-    // seed from starter (best-effort offline fallback)
-    const starter = await fetch('assets/starter/plugin.py').then((r) => (r.ok ? r.text() : '')).catch(() => '');
-    state.files['plugin.py'] = starter || '# import windcros\n\n';
-  }
-  renderFileTree();
-  openFile('plugin.py');
-  renderMeta();
-  renderHistory();
-}
-
-function renderFileTree() {
-  const paths = Object.keys(state.files).sort();
-  $('#ws-files').innerHTML = paths.map((p) =>
-    `<div class="ft-item ${p === state.fileName ? 'active' : ''}" data-file="${esc(p)}">
-       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3h18v18H3z"/></svg>${esc(p)}
-     </div>`).join('') || '<div class="ft-item muted">no files</div>';
-}
-
-function openFile(path) {
-  state.fileName = path;
-  $('#ws-filename').textContent = path;
-  $('#ws-code').value = state.files[path] || '';
-  renderLines();
-  renderFileTree();
-}
-
-function renderLines() {
-  const n = (state.files[state.fileName] || '').split('\n').length;
-  $('#lines').innerHTML = Array.from({ length: Math.max(n, 1) }, (_, i) => i + 1).join('\n');
-  $('#ws-code').style.height = (Math.max(n, 1) * 1.5) + 'em';
-  $('#ws-saved').textContent = '';
-}
-
-function renderMeta() {
-  const p = state.plugin;
-  $('#ws-meta').innerHTML = `
-    <div class="badge-h">Metadata</div>
-    <div class="card">
-      <div class="grid-2">
-        <div class="field"><label>Name</label><input class="input" id="meta-name" value="${esc(p.name || '')}"></div>
-        <div class="field"><label>Version</label><input class="input" id="meta-version" value="${esc(p.version || '0.1.0')}"></div>
-        <div class="field"><label>Short description</label><input class="input" id="meta-short" value="${esc(p.short_description || '')}" placeholder="One line"></div>
-        <div class="field"><label>Full description</label><textarea class="textarea" id="meta-full">${esc(p.full_description || '')}</textarea></div>
+  box.innerHTML = `
+    <div class="card maintainer mt-2">
+      <div class="section-head" style="margin:0 0 10px">
+        <h2><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M6 6l1.5 1.5M16.5 16.5 18 18M18 6l-1.5 1.5M7.5 16.5 6 18"/><circle cx="12" cy="12" r="3.2"/></svg>Maintainer</h2>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/Samiyyan/windcros/pulls?q=is%3Apr%20label%3Aplugin" target="_blank" rel="noopener">Review open PRs</a>
       </div>
-      <div class="badge-h">Features (comma-separated)</div>
-      <input class="input" id="meta-features" value="${esc((p.features || []).join(', '))}">
-      <div class="badge-h">Required permissions</div>
-      <div id="meta-perms"></div>
-      <div class="badge-h">Logo</div>
-      <div class="row">
-        <div class="logo-box" id="meta-logo-preview">${p.logo_url ? `<img src="${esc(p.logo_url)}">` : '<span class="ph">?'}</div>
-        <input type="file" id="meta-logo" accept="image/*">
+      <div class="stat-line">
+        <div class="kv"><b>${openPrs}</b><span>open plugin PRs</span></div>
+        ${oc.developers != null ? `<div class="kv"><b>${oc.developers}</b><span>developers</span></div>` : ''}
+        ${oc.total != null ? `<div class="kv"><b>${oc.total}</b><span>total plugins</span></div>` : ''}
       </div>
+      <p class="small muted mt-1" style="margin-bottom:0">Review and merge happen on GitHub. This panel is read-only.</p>
     </div>`;
-  const known = ['notifications', 'tabs', 'navigation', 'bookmarks', 'themes', 'clipboard', 'network', 'storage'];
-  const current = p.permissions || [];
-  $('#meta-perms').innerHTML = known.map((k) =>
-    `<label class="perm-chip"><input type="checkbox" value="${k}" ${current.includes(k) ? 'checked' : ''}> ${k}</label>`).join('');
-  $('#meta-logo').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => { $('#meta-logo-preview').innerHTML = `<img src="${reader.result}">`; state.logoData = reader.result; };
-    reader.readAsDataURL(file);
-  });
 }
 
-async function renderHistory() {
-  const p = state.plugin;
-  const box = $('#ws-history');
-  box.innerHTML = `<div class="badge-h">Submission & review history</div>`;
-  const token = P.auth.getToken();
-  const { data: subs } = await P.sb('submissions').select('*').eq('plugin_id', p.id).order('created_at', { ascending: false }).run(token).catch(() => ({ data: [] }));
-  if (!Array.isArray(subs) || !subs.length) { box.innerHTML += `<div class="empty">No submissions yet.</div>`; return; }
-  box.innerHTML += subs.map((sub) => `
-    <div class="review-row">
-      <div class="row between"><strong>${statusPill(sub.status)}</strong><span class="muted small">${new Date(sub.submitted_at || sub.created_at).toLocaleString()}</span></div>
-      <div class="small muted">${esc(sub.change_summary || 'No summary')}</div>
-    </div>`).join('') +
-    `<div class="badge-h">Reviews</div>`;
-  const { data: reviews } = await P.sb('reviews').select('*').eq('plugin_id', p.id).order('created_at', { ascending: false }).run(token).catch(() => ({ data: [] }));
-  if (Array.isArray(reviews) && reviews.length) {
-    box.innerHTML += reviews.map((rw) => `
-      <div class="review-row">
-        <div class="row between"><strong>${statusPill(rw.action)}</strong><span class="muted small">${new Date(rw.created_at).toLocaleString()}</span></div>
-        <div class="small muted">${esc(rw.note || '—')}</div>
-      </div>`).join('');
+function ownAttrMatch() {
+  const owner = (document.documentElement.dataset.owner || '').toLowerCase();
+  const login = ((state.user && state.user.github && state.user.github.login) || '').toLowerCase();
+  const ghUser = (state.user && state.user.profile && state.user.profile.github_username || '').toLowerCase();
+  return (owner && (owner === login || owner === ghUser));
+}
+
+function renderActivity() {
+  const box = $('#activity-list');
+  // Prefer a real activity route if the list provides events; otherwise show a
+  // friendly state derived only from real data (never fabricated events).
+  const events = collectRealActivity(state.plugins);
+  if (!events.length) {
+    box.innerHTML = `<div class="empty" style="padding:36px 20px">
+      <div class="big" style="color:var(--accent)">${SVG_ACT}</div>
+      <div>Your recent submissions will appear here.</div>
+      <div class="muted small mt-1">Create a plugin and submit it to see activity.</div>
+    </div>`;
+    return;
   }
+  box.innerHTML = events.map((e) => `
+    <div class="activity-item">
+      <span class="dot" style="background:${ACTIVITY_DOT[e.action] || 'var(--muted)'}"></span>
+      <div class="body">
+        <div class="t">${e.title}</div>
+        ${e.detail ? `<div class="d">${e.detail}</div>` : ''}
+      </div>
+      <div class="when">${esc(e.when || '')}</div>
+    </div>`).join('');
 }
 
-// ------------------------------ submission -------------------------------
-async function submitForReview() {
-  const p = state.plugin;
-  const files = Object.entries(state.files).map(([path, content]) => ({ path, content }));
-  const perms = Array.from(document.querySelectorAll('#meta-perms input:checked')).map((i) => i.value);
-  const metadata = {
-    name: $('#meta-name').value,
-    version: $('#meta-version').value,
-    short_description: $('#meta-short').value,
-    full_description: $('#meta-full').value,
-    features: $('#meta-features').value.split(',').map((s) => s.trim()).filter(Boolean),
-    permissions: perms,
-  };
-  const body = { plugin_id: p.id, files, permissions: perms, metadata };
-  const res = await P.api.call('POST', '/submit', body);
-  if (res.ok) { toast('Submitted for review. It moved to "submitted".', 'success'); await openWorkspace(p.id); }
-  else toast((res.error && res.error.error) || 'Submission failed', 'error');
+/* Build an activity feed strictly from data already fetched — real only. */
+function collectRealActivity(plugins) {
+  const items = [];
+  plugins.forEach((p) => {
+    const w = decorate(p);
+    if (w.status === 'draft') items.push({ action: 'created', title: `Created "${w.name}"`, detail: w.plugin_id, when: '' });
+    else if (w.status === 'pr_open' || w.status === 'open') items.push({ action: 'pr_opened', title: `Submitted "${w.name}"`, detail: w.pr_url ? `PR #${w.pr_number}` : w.plugin_id, when: prAge(w) });
+    else if (w.status === 'changes_requested' || w.status === 'under_review') items.push({ action: 'changes_requested', title: `Changes requested on "${w.name}"`, detail: w.plugin_id, when: '' });
+    else if (w.status === 'approved') items.push({ action: 'approved', title: `"${w.name}" approved`, detail: w.plugin_id, when: '' });
+    else if (w.status === 'merged' || w.status === 'published') items.push({ action: 'pr_merged', title: `"${w.name}" merged`, detail: w.status === 'published' ? 'published to catalog' : 'merged', when: '' });
+  });
+  return items.slice(0, 12);
 }
 
-// ------------------------------ init / listeners -------------------------------
-async function init() {
-  // Surface a clear message when the app is served somewhere that has no
-  // /api/config (e.g. a plain static server / Live Server). Without config the
-  // Supabase URL/anon key never load and email OTP can't work.
-  const cfg = P.getConfig();
-  if (!cfg.url) {
-    await P.refreshConfig();
-    if (!P.getConfig().url) {
-      showLogin();
-      const err = $('#login-error');
-      err.textContent = 'No backend config reached (/api/config failed). Serve this app via the local runner: `npm run admin` then open /developer, or deploy to Vercel.';
-      err.hidden = false;
+function prAge(w) {
+  /* Best-effort: no authoritative timestamp for PRs in the list shape, so say nothing rather than invent. */
+  return '';
+}
+
+// ------------------------------ create plugin -------------------------------
+function slugify(name) {
+  return (String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || '').slice(0, 64);
+}
+
+async function createPlugin() {
+  const name = $('#np-name').value.trim();
+  if (!name) { toast('Enter a plugin name first', 'warn'); return; }
+  let pluginId = $('#np-id').value.trim().toLowerCase();
+  if (!pluginId) pluginId = slugify(name);
+  if (!pluginId) { toast('Enter a plugin ID or a name we can turn into one', 'warn'); return; }
+  const btn = $('#np-create');
+  btn.disabled = true;
+
+  const res = await P.api.call('POST', '/plugins', { plugin_id: pluginId, name, description: $('#np-desc').value.trim() });
+  btn.disabled = false;
+  if (res.ok) {
+    toast('Workspace created', 'success', 'Plugin created');
+    $('#np-name').value = '';
+    $('#np-id').value = '';
+    $('#np-desc').value = '';
+    const data = res.data;
+    const pluginId2 = (data && (data.plugin_id || data.id)) || pluginId;
+    const target = `/workspace?plugin=${encodeURIComponent(pluginId2)}`;
+    // Navigate into the workspace. If the workspace page isn't present on this
+    // host, fall back to the plugin list.
+    const r = await P.api.call('GET', `/plugins/${encodeURIComponent(pluginId2)}`).catch(() => null);
+    if (r && r.ok) {
+      window.location.href = target;
+    } else {
+      showView('plugins');
+      renderDashboard();
     }
+    return;
   }
-  $('#login-send').addEventListener('click', async () => {
-    const email = $('#login-email').value.trim();
-    if (!/^\S+@\S+$/.test(email)) { toast('Enter a valid email', 'warn'); return; }
-    const r = await P.auth.signInWithOtp({ email });
-    if (r.error) { showLoginError(r.error); return; }
-    state.email = email;
-    $('#login-form').hidden = true; $('#verify-form').hidden = false; $('#login-error').hidden = true;
-    toast('Code sent — check your inbox', 'info', 'Check your email');
-  });
-  $('#login-verify').addEventListener('click', async () => {
-    const code = $('#login-code').value.trim();
-    const r = await P.auth.verifyOtp({ email: state.email, token: code });
-    if (!r.ok) { showLoginError(r.data && r.data.msg || r.error || 'Invalid code'); return; }
-    await enter();
-  });
-  $('#login-back').addEventListener('click', (e) => { e.preventDefault(); $('#login-form').hidden = false; $('#verify-form').hidden = true; });
-  $('#sign-out').addEventListener('click', async () => { await P.auth.signOut(); location.reload(); });
+  const msg = (res.data && res.data.error) || res.error || 'Could not create plugin';
+  toast(msg, 'error', 'Create failed');
+}
 
-  $('#new-plugin-btn').addEventListener('click', async () => {
-    const name = $('#new-plugin-name').value.trim();
-    if (!name) { toast('Enter a plugin name first', 'warn'); return; }
-    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'plugin';
-    const res = await P.api.call('POST', '/plugins', { plugin_id: id.slice(0, 60), name });
-    if (res.ok) { toast('Plugin created', 'success'); $('#new-plugin-name').value = ''; await refreshDashboard(); await openWorkspace(res.data.id); }
-    else toast((res.error && res.error.error) || 'Could not create', 'error');
-  });
-
-  document.addEventListener('click', (e) => {
-    const open = e.target.closest('[data-open-ws]');
-    if (open) { openWorkspace(open.dataset.openWs); return; }
-  });
-  $$('#nav-tabs a').forEach((a) => a.addEventListener('click', () => showView(a.dataset.view)));
-
-  $('#ws-back').addEventListener('click', () => { saveNow(); showView('plugins'); });
-  $('#ws-save').addEventListener('click', saveNow);
-  $('#ws-submit').addEventListener('click', submitForReview);
-  $('#ws-addfile').addEventListener('click', () => {
-    const name = $('#ws-newfile').value.trim();
-    if (!name) return;
-    if (state.files[name] !== undefined) { toast('File already exists', 'warn'); return; }
-    state.files[name] = '';
-    $('#ws-newfile').value = '';
-    renderFileTree(); openFile(name);
-  });
-  $('#ws-code').addEventListener('input', () => {
-    state.files[state.fileName] = $('#ws-code').value;
-    renderLines();
-    $('#ws-saved').textContent = 'unsaved…';
-    clearTimeout(state.saveTimer);
-    state.saveTimer = setTimeout(saveNow, 1200);
-  });
-  $('#ws-files').addEventListener('click', (e) => { const item = e.target.closest('[data-file]'); if (item) openFile(item.dataset.file); });
-
-  await enter();
+// ------------------------------ auth -------------------------------
+function getAuthResult() {
+  const params = new URLSearchParams(window.location.search);
+  const oauth = params.get('oauth');
+  if (!oauth) return null;
+  // Clean the URL so a refresh doesn't re-toast.
+  const url = new URL(window.location.href);
+  url.searchParams.delete('oauth');
+  url.searchParams.delete('error');
+  window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+  return oauth;
 }
 
 async function enter() {
-  const { data } = await P.auth.getUser().catch(() => ({ data: { user: null } }));
-  if (!data || !data.user) { showLogin(); return; }
-  state.user = data.user;
-  $('#whoami').textContent = data.user.email || 'signed in';
-  $('#login-gate').hidden = true;
+  const me = await P.auth.me();
+  const data = me.data || {};
+  if (!data.authenticated) { showGate(); return; }
+  state.user = { github: data.github || {}, profile: data.profile || null, isOwner: Boolean(data.isOwner) };
+  renderHeader(state.user);
+  $('#gate').hidden = true;
   $('#app').hidden = false;
-  await refreshDashboard();
-  await loadNotifications();
   showView('overview');
+  await renderDashboard();
 }
 
-function showLogin() { $('#app').hidden = true; $('#login-gate').hidden = false; }
-
-function showLoginError(msg) {
-  const el = $('#login-error');
-  el.textContent = msg || 'Something went wrong.';
-  el.hidden = false;
+function showGate() {
+  $('#app').hidden = true;
+  $('#gate').hidden = false;
 }
 
-async function saveNow() {
-  if (!state.plugin) return;
-  const p = state.plugin;
-  const token = P.auth.getToken();
-  // persist metadata
-  const permVal = () => Array.from(document.querySelectorAll('#meta-perms input:checked')).map((i) => i.value);
-  try {
-    await P.sb('plugin_files').delete().eq('plugin_id', p.id).run(token);
-    await P.sb('plugin_files').insert(Object.entries(state.files).map(([path, content]) => ({ plugin_id: p.id, path, content }))).run(token);
-    // update metadata via PATCH if fields exist
-    const mname = $('#meta-name');
-    if (mname) {
-      await P.api.call('PATCH', `/plugins/${p.id}`, {
-        name: mname.value, version: $('#meta-version').value, short_description: $('#meta-short').value,
-        full_description: $('#meta-full').value,
-        features: $('#meta-features').value.split(',').map((s) => s.trim()).filter(Boolean),
-        permissions: permVal(),
-        logo_url: state.logoData || p.logo_url,
-      });
-    }
-    $('#ws-saved').textContent = 'saved ✓';
-  } catch (err) { $('#ws-saved').textContent = 'save error'; toast('Could not save: ' + err.message, 'error'); }
+// ------------------------------ init -------------------------------
+async function init() {
+  // OAuth redirect result -> toast, then authenticate.
+  const oauthResult = getAuthResult();
+  if (oauthResult === 'ok') toast('Signed in with GitHub', 'success', 'Welcome');
+  else if (oauthResult === 'error') toast((new URLSearchParams(window.location.search).get('error')) || 'GitHub sign-in failed.', 'error', 'Sign-in');
+
+  $('#signin-btn').addEventListener('click', () => P.auth.start());
+
+  $('#sign-out').addEventListener('click', async () => {
+    await P.auth.signOut();
+    state.plugins = [];
+    window.location.href = 'developer.html';
+  });
+
+  $('#np-create').addEventListener('click', createPlugin);
+  $('#np-name').addEventListener('input', (e) => { if (!$('#np-id').value) $('#np-id').value = slugify(e.target.value); });
+  $('#np-id').addEventListener('input', (e) => { e.target.value = e.target.value.toLowerCase(); });
+
+  $$('#nav-tabs a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); showView(a.dataset.view); }));
+  // Generic delegation for any in-page link that switches a view.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-view]');
+    if (a && a.tagName === 'A') { e.preventDefault(); showView(a.dataset.view); }
+  });
+
+  await enter();
 }
 
 init();

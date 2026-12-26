@@ -1,226 +1,169 @@
-# Windcros Plugin Developer Platform — Setup & Run Guide
+# Windcros Plugin Platform — Setup Guide
 
-This is the complete guide for standing up the Windcros Plugin Developer
-Platform: the Supabase database, the Vercel-hosted developer portal, the
-private admin panel, GitHub publishing, and the in-browser Plugin Store built
-into Windcros itself.
-
-**What you get**
-- `developer.html` — public developer portal (Vercel).
-- `admin/admin.html` — private admin dashboard (local only, gitignored).
-- `supabase.sql` — full database (run once).
-- `api/**` — serverless API routes.
-- Vercel + GitHub + Electron Plugin Store integration.
+This guide is for the maintainer setting up the **GitHub-first** plugin platform.
+GitHub is the source of truth: developers sign in with GitHub OAuth, edit plugins
+in an online workspace, and submit a **Pull Request** that you review and merge
+on GitHub. This is a full replacement for the old email-OTP + Supabase-review
+design.
 
 ---
 
-## 1. Run the SQL
+## 0. Prerequisites
 
-1. Create a free Supabase project at <https://supabase.com>.
-2. Open **SQL Editor** → **New query**.
-3. Paste the *entire* contents of `plugins-platform/supabase.sql` and run it.
-   (It is idempotent — drops and recreates plugin-platform objects, so you
-   only ever run this one script. Do not run multiple migrations.)
-
-This creates: `profiles`, `plugins`, `plugin_files`, `plugin_versions`,
-`submissions`, `reviews`, `messages`, `notifications`, `catalog`,
-`app_config`, row-level security policies, updated-at triggers, admin RPC
-helpers, and the `plugin-assets` storage bucket.
-
-### Storage bucket note
-The SQL inserts the `plugin-assets` bucket and RLS policies. If your Supabase
-project keeps storage under the `storage` schema, the policies apply as
-written. If you use the new Storage API, confirm the bucket appears under
-**Storage → Buckets**.
+- A GitHub repo: `https://github.com/Samiyyan/windcros` (owner `Samiyyan`).
+- A Supabase project (free tier is fine).
+- A Vercel account or local Node (Node.js 20+).
+- `plugins-platform/` has `npm install` run (it needs `@supabase/supabase-js`).
 
 ---
 
-## 2. Configure Supabase
+## 1. GitHub OAuth App (developer sign-in)
 
-From **Project Settings → API**:
-
-| Env var | Where to get it |
-| --- | --- |
-| `SUPABASE_URL` | Project URL, e.g. `https://abcdefgh.supabase.co` |
-| `SUPABASE_ANON_KEY` | The `anon` public key |
-| `SUPABASE_SERVICE_ROLE_KEY` | The `service_role` key (**server only**) |
-
-Also enable **Authentication → Providers → Email** (passwordless OTP) for the
-developer login flow. Set the allowed origin to your Vercel URL.
-
-> **Security:** the `service_role` key bypasses RLS. It must **only** ever be
-> set in server-side env vars — never in the browser. The platform.js client
-> uses only the anon key + the user's own JWT.
-
-### Admin login (email + password)
-The admin signs in with two server-side env vars — no email OTP needed:
-
-- `ADMIN_EMAIL` — the allowed admin account email (e.g. `spaceairagency@gmail.com`).
-- `ADMIN_USERNAME` — used as the **admin password** for that account.
-
-When the admin enters the email + password in the panel, `/api/auth/admin-login`
-checks them in constant time on the server (never shipped to the browser),
-then signs into Supabase with those same credentials to obtain a real session.
-Admin authorization for `/api/*` is then checked server-side against
-`ADMIN_EMAIL` — you can't add a username field in the UI to become admin.
-
-The admin password in Supabase Auth must match `ADMIN_USERNAME` so the server
-can obtain a session on login. Keep them in sync. If the account doesn't exist
-in Supabase yet, `admin-login` will create it.
+1. GitHub → **Settings** → **Developer settings** → **OAuth Apps** → **New OAuth App**.
+2. Fields:
+   - Application name: `Windcros Plugin Platform`
+   - Homepage URL: `http://localhost:3001` (local) or your Vercel URL (prod)
+   - Authorization callback URL: `http://localhost:3001/api/auth/github/callback`
+3. Save. Copy the **Client ID** and **Client Secret** into your config:
+   - `GITHUB_OAUTH_CLIENT_ID`
+   - `GITHUB_OAUTH_CLIENT_SECRET`
+4. Ensure the callback URL in the OAuth app matches `GITHUB_OAUTH_CALLBACK_URL` exactly.
 
 ---
 
-## 3. Configure Vercel
+## 2. GitHub App (repository operations)
 
-1. Push the `plugins-platform/` folder to a new repo (or add it to the
-   existing one).
-2. Import it in Vercel as a **Node.js** project. Vercel reads `vercel.json`
-   and deploys `public/` statically plus `api/**` as functions.
-3. In **Project → Settings → Environment Variables**, add (all from the
-   platform `.env.example`):
-   - `SUPABASE_URL`
-   - `SUPABASE_ANON_KEY`
-   - `SUPABASE_SERVICE_ROLE_KEY`
-   - `ADMIN_USERNAME`
-   - `GITHUB_TOKEN`
-   - `GITHUB_REPO=Samiyyan/windcros`
-4. If you changed the store catalog source, set `PLUGIN_CATALOG_URL`.
+The App performs branch/commit/PR operations server-side via installation tokens
+(no personal access token needed by developers).
 
-`vercel.json` maps `/developer` → `developer.html`, serves `public/` assets,
-and leaves `/api/*` to the serverless functions.
-
-> **The admin panel is NOT deployed to Vercel.** It lives at
-> `plugins-platform/admin/admin.html`, outside `public/`, so Vercel never
-> serves it. Use it locally only.
-
----
-
-## 4. Configure GitHub credentials
-
-1. Create a **fine-grained Personal Access Token** at
-   <https://github.com/settings/personal-access-tokens> with **Contents:
-   Write** on your repo (`Samiyyan/windcros`).
-2. Put it in `GITHUB_TOKEN` (server env only). It is **never** present in
-   frontend JS.
-3. `GITHUB_REPO` defaults to `Samiyyan/windcros`.
-
-When you **Approve & Publish** a plugin, the server:
-- validates files + manifest (path-traversal safe, size-capped),
-- sanitizes the plugin identifier,
-- writes the approved files to `src/plugins/<plugin-id>/`,
-- pushes an updated `src/plugins/catalog.json`,
-- records the commit SHA + catalog entry in Supabase.
-
-Duplicate identifiers and unsafe paths are rejected before any write.
+1. GitHub → **Settings** → **Developer settings** → **GitHub Apps** → **New GitHub App**.
+2. Required configuration:
+   - GitHub App name, e.g. `Windcros Plugin Bot`.
+   - **Permissions** (minimum):
+     - Contents: **Read and write**
+     - Pull requests: **Read and write**
+     - Metadata: **Read-only**
+     - Checks: **Read-only** (optional, for CI display)
+   - **Webhook**: Active, URL `https://<your-vercel>.vercel.app/api/webhooks/github`
+     and a **Webhook secret** you generate (`openssl rand -hex 32`).
+   - **Where can this GitHub App be installed?**: Only this account / the repo.
+3. **Generate a private key** → downloads `.pem`. Keep it safe.
+4. **Install the App** on `Samiyyan/windcros`. After installing, it shows an
+   installation ID — either in the install URL (`installations/123456789`) or via
+   `GET /app/installations` with an App JWT.
+5. Set config:
+   - `GITHUB_APP_ID`
+   - `GITHUB_APP_PRIVATE_KEY` — paste the full PEM (multiline works) or base64.
+   - `GITHUB_APP_INSTALLATION_ID`
+   - `GITHUB_WEBHOOK_SECRET` (must match the webhook's secret)
 
 ---
 
-## 5. Run the private admin panel locally
+## 3. Supabase
 
-The admin panel and the **developer portal** both run off the same serverless
-routes; the local runner `plugins-platform/admin.js` maps `/api/*` to the same
-handler functions and serves both UIs on one origin.
+1. Run the **entire** `supabase.sql` once in the Supabase SQL Editor. It:
+   - creates `profiles`, `plugin_workspaces`, `plugin_prs`, `activity`
+   - enables RLS with **no client access** (all reads/writes go through the
+     server's service role)
+   - drops the obsolete review/submission tables (back them up first if needed)
+2. Copy from **Project Settings → API**:
+   - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+3. No admin table, no hardcoded admin. The "admin" is GitHub repo owner identity,
+   decided server-side by matching the signed-in GitHub username to `GITHUB_OWNER`.
+
+---
+
+## 4. Application config
+
+Set these env vars (see `.env.example` and `docs-source/ENV.md`):
+
+```
+GITHUB_OAUTH_CLIENT_ID=
+GITHUB_OAUTH_CLIENT_SECRET=
+GITHUB_OAUTH_CALLBACK_URL=
+GITHUB_APP_ID=
+GITHUB_APP_PRIVATE_KEY=
+GITHUB_APP_INSTALLATION_ID=
+GITHUB_WEBHOOK_SECRET=
+GITHUB_OWNER=Samiyyan
+GITHUB_REPO=windcros
+GITHUB_BASE_BRANCH=main
+SUPABASE_URL=
+SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+APP_URL=
+SESSION_SECRET=
+NODE_ENV=development
+```
+
+---
+
+## 5. Vercel
+
+1. Deploy `plugins-platform/` as a Node.js project (Vercel reads `vercel.json`).
+2. Add **all** the env vars above under **Project → Settings → Environment Variables**
+   (especially `SUPABASE_SERVICE_ROLE_KEY`, `SESSION_SECRET`, `GITHUB_OAUTH_CLIENT_SECRET`,
+   `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`).
+3. Set `APP_URL` to the production URL, `NODE_ENV=production`, and update
+   `GITHUB_OAUTH_CALLBACK_URL` + the webhook URL to the production host.
+4. Re-deploy. The portal is at `/developer`, the workspace at `/workspace`.
+
+---
+
+## 6. Local development
 
 ```bash
 cd plugins-platform
-cp .env.example .env        # then fill in your real values
+cp .env.example .env   # fill in real values
 npm install
-npm run admin
-# Admin panel     -> http://localhost:3001/admin.html
-# Developer portal-> http://localhost:3001/developer
+npm run admin          # -> http://localhost:3001/developer
 ```
 
-> **Important:** open the developer portal (and admin) through this runner
-> (`/developer`), **not** a plain static server or Live Server. The portal
-> needs `/api/config` (and Supabase auth) on the same origin, which the runner
-> serves — opening `developer.html` directly causes `Cannot GET /api/config`.
-
-Sign in with your admin email and confirm `ADMIN_USERNAME` matches. Approving
-with "Publish" writes to GitHub (requires `GITHUB_TOKEN`).
+The local runner (`admin.js`) serves the developer portal, the workspace, and all
+`/api/*` routes, plus rewrites OAuth redirects. Open `/developer` and sign in with
+GitHub. For local OAuth, your OAuth App's callback must be the localhost URL.
 
 ---
 
-## 6. How developers create and publish plugins
+## 7. Webhooks
 
-1. Visit the deployed `/developer` portal. Sign in with their email (OTP).
-2. **Create Plugin** → enter name; the portal suggests a unique `plugin_id`.
-3. The **Workspace** opens with the starter project (plugin.py, manifest.json,
-   README.md, assets/). They edit code, metadata, permissions, upload a logo.
-4. Files autosave (and a manual Save exists). **Submit for review**.
-5. Status moves `draft → submitted`.
-6. The admin reviews in the admin panel, can message the developer (portal
-   shows it), and either **Requests changes**, **Approves**, or
-   **Approve & Publish**.
-7. On publish: status → `published`, the plugin lands in
-   `src/plugins/<id>/` and `src/plugins/catalog.json`, and the browser's
-   Plugin Store lists it.
+- Set the webhook URL to `https://<your-vercel>.vercel.app/api/webhooks/github`.
+- The handler verifies `X-Hub-Signature-256` against `GITHUB_WEBHOOK_SECRET`.
+- It reacts to `push` and `pull_request` events on `Samiyyan/windcros` to update
+  the `plugin_prs` mirror and mark a plugin published only after the PR is actually
+  **merged** (and the catalog reflects it).
+- You must enable the `push` and `pull_request` webhook events on the repo/App.
 
 ---
 
-## 7. In-browser Plugin Store
+## 8. Test the complete workflow
 
-Windcros itself reads the catalog and lets users:
-- see published plugins (`GET /api/store`),
-- install (with a permission-consent dialog) into the plugin directory,
-- enable / disable / uninstall,
-- check for (but never auto-apply) updates.
+With credentials configured:
 
-Installed plugins run in an **isolated Python subprocess** (`python3 -I`
-wrapped by `electron/python_runtime.py`). They only reach browser features
-through the whitelisted `windcros` API and only for permissions they declared.
-Clever untrusted plugins cannot access the profile, cookies, passwords, or
-arbitrary files.
-
-> **Python requirement:** running a Python plugin needs Python 3 on `PATH`
-> in the Windcros host. If missing, the store shows a clear error instead of
-> failing silently.
+1. **Sign in**: open `/developer` → Sign in with GitHub → you land on the dashboard.
+2. **Create plugin**: fill the form → workspace opens with starter files.
+3. **Edit + validate**: edit `manifest.json` / `main.py`; run validation; fix issues.
+4. **Submit PR**: click Submit PR → backend creates branch `plugin-submissions/<id>`,
+   commits files, opens a PR → you see the PR URL.
+5. **Review on GitHub**: open the PR, review the diff, request changes or approve.
+   **You merge it manually** (the platform never auto-merges).
+6. **Webhook flips state**: after merge, the webhook marks the plugin
+   `merged`/`published` (only if the merged commit contains the catalog entry).
 
 ---
 
-## Security model (audited)
+## 9. What you must do manually (can't be automated here)
 
-Verified behaviors (all were exercised directly against the code/runtime):
+These require your live accounts and are NOT exercised by the implementation
+until you provide the credentials / run them:
 
-- **Sign-out is fixed**: the token is captured *before* it is cleared, so the
-  Supabase revoke call carries the real session.
-- **Permission gate is enforced in two layers**:
-  1. The **Python sandbox** only exposes `windcros.*` methods whose permission
-     the plugin declared in `manifest.json`. A plugin with only
-     `["notifications"]` has no `windcros.tabs_list`, and
-     `windcros.permissions.tabs` is `False`.
-  2. The **main-process host bridge** (`requestHostCapability`) rejects any
-     method whose permission the plugin did not declare, even if called
-     directly. Unknown methods are refused.
-- **No passwords/cookies/files**: the sandbox excludes `open` (NameError),
-  and `os`/`sys`/`socket`/`subprocess`/`ctypes`/`urllib` (ImportError). The
-  plugin runs as a `python3 -I` subprocess with `cwd` = its own folder and a
-  **sanitized environment** (no host tokens/keys). It never receives the
-  Chromium profile, cookies, or password store.
-- **Install safety**: duplicate installs rejected; path traversal
-  (`../evil`) and unsafe plugin ids rejected; package types restricted to
-  `.py/.md/.json/.txt/.png/.svg/.jpg/.jpeg/.webp` (no `.sh`/`.html`/`.exe`);
-  per-file 512 KB cap, 100-file cap.
-- **Publishing is atomic-ish + rollback-safe**: `GITHUB_TOKEN` must exist
-  server-side or publish refuses. The DB is only advanced to `published`
-  **after** the GitHub commit succeeds (was previously set before, which
-  could leave a false "published" state on a failed push). On publish
-  failure the plugin stays at `approved` with a clear error and a
-  notification, and can be retried.
-- **Rollback**: publish-failure no longer marks a plugin published; the
-  status stays `approved`. `uninstall` fully removes the plugin dir + state.
-- **Tested install/update/disable/enable/uninstall** directly against the
-  plugin manager: all pass, and update detection flags newer catalog versions
-  while ignoring equal/same versions.
+- Creating the GitHub OAuth App and GitHub App (steps 1–2 above).
+- Installing the App and capturing its installation ID.
+- Running `supabase.sql` in your Supabase project.
+- Setting the env vars in Vercel.
+- Pointing the webhook URL at your deployed handler.
+- Actually reviewing + merging a submitted PR (GitHub, human).
 
-## Testing notes / what needs real config
-- Authentication, draft creation/editing, submissions, admin review,
-  messaging, and RLS are implemented and testable **once** `SUPABASE_URL`,
-  `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` are configured and the
-  SQL has been run.
-- GitHub publishing and a true live Vercel deploy require `GITHUB_TOKEN` +
-  a connected Vercel project + a live Supabase project. The local runner
-  (`node admin.js`) exercises the **same handler files** Vercel deploys, so
-  route behavior is validated; the live push/pull is gated on real
-  credentials.
-- The Python runtime + bridge run outside the browser too, so the sandbox
-  and permission model can be tested in isolation without launching Electron.
+The integration is fully code-complete and route-tested locally; the external
+services (OAuth redirect, App token minting, PR creation, webhook delivery)
+require the above credentials to be exercised end-to-end.

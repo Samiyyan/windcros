@@ -102,6 +102,14 @@ function makeRes(nodeRes) {
     status(n) { this.statusCode = n; return this; },
     setHeader(k, v) { nodeRes.setHeader(k, v); return this; },
     get headersSent() { return nodeRes.headersSent; },
+    // writeHead is used by routes that redirect (OAuth). Node sets the status
+    // and sends headers in one call; here we stage status + header and end.
+    writeHead(code, headers) {
+      nodeRes.statusCode = code;
+      if (headers) { for (const [k, v] of Object.entries(headers)) nodeRes.setHeader(k, v); }
+      this.statusCode = code;
+      return nodeRes;
+    },
     json(obj) {
       nodeRes.statusCode = this.statusCode;
       nodeRes.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -251,6 +259,15 @@ const server = http.createServer((req, nodeRes) => {
     return;
   }
   if (pathname === '/developer.js') { serveFile(res, path.join(ROOT, 'public', 'js', 'developer.js'), MIME['.js']); return; }
+
+  // ---- online workspace (GitHub-first editor) ----
+  if (pathname === '/workspace' || pathname === '/workspace.html') {
+    const ws = path.join(ROOT, 'public', 'workspace.html');
+    if (!fs.existsSync(ws)) { res.status(404).json({ error: 'workspace.html missing' }); return; }
+    serveFile(res, ws, 'text/html; charset=utf-8');
+    return;
+  }
+  if (pathname === '/workspace.js') { serveFile(res, path.join(ROOT, 'public', 'js', 'workspace.js'), MIME['.js']); return; }
 
   // ---- favicon (serve the brand icon; avoids a 404 for browsers that probe it) ----
   if (pathname === '/favicon.ico' || pathname === '/favicon.png') {
