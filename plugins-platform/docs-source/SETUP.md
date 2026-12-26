@@ -111,16 +111,23 @@ Duplicate identifiers and unsafe paths are rejected before any write.
 
 ## 5. Run the private admin panel locally
 
-The admin panel runs off the same serverless routes; the local runner
-`plugins-platform/admin.js` maps `/api/*` to the same handler functions and
-serves the static admin UI on port `3001`.
+The admin panel and the **developer portal** both run off the same serverless
+routes; the local runner `plugins-platform/admin.js` maps `/api/*` to the same
+handler functions and serves both UIs on one origin.
 
 ```bash
 cd plugins-platform
 cp .env.example .env        # then fill in your real values
 npm install
-npm run admin               # -> http://localhost:3001/admin/admin.html
+npm run admin
+# Admin panel     -> http://localhost:3001/admin.html
+# Developer portal-> http://localhost:3001/developer
 ```
+
+> **Important:** open the developer portal (and admin) through this runner
+> (`/developer`), **not** a plain static server or Live Server. The portal
+> needs `/api/config` (and Supabase auth) on the same origin, which the runner
+> serves — opening `developer.html` directly causes `Cannot GET /api/config`.
 
 Sign in with your admin email and confirm `ADMIN_USERNAME` matches. Approving
 with "Publish" writes to GitHub (requires `GITHUB_TOKEN`).

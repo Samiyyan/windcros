@@ -199,6 +199,22 @@ function renderAdminHtml() {
   return html;
 }
 
+// Inject the same public-safe config into the developer portal (so the portal
+// can talk to Supabase + the API on the same origin during local testing).
+function renderDeveloperHtml() {
+  const abs = path.join(ROOT, 'public', 'developer.html');
+  if (!fs.existsSync(abs)) { const e = new Error('public/developer.html not found'); e.status = 404; throw e; }
+  let html = fs.readFileSync(abs, 'utf8');
+  const url = process.env.SUPABASE_URL || '';
+  const anon = process.env.SUPABASE_ANON_KEY || '';
+  const adminUsername = process.env.ADMIN_USERNAME || '';
+  const inject = `data-supabase-url="${String(url).replace(/"/g, '&quot;')}" ` +
+                 `data-supabase-anon-key="${String(anon).replace(/"/g, '&quot;')}" ` +
+                 `data-admin-username="${String(adminUsername).replace(/"/g, '&quot;')}"`;
+  html = html.replace(/<html([^>]*)>/, (m, attrs) => `<html${attrs} ${inject}>`);
+  return html;
+}
+
 const server = http.createServer((req, nodeRes) => {
   const res = makeRes(nodeRes); // express-style wrapper, used throughout
   const u = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -219,6 +235,18 @@ const server = http.createServer((req, nodeRes) => {
     return;
   }
   if (pathname === '/admin.js') { serveFile(res, path.join(ROOT, 'admin', 'admin.js'), MIME['.js']); return; }
+
+  // ---- developer portal (safe to serve locally via the runner) ----
+  if (pathname === '/developer' || pathname === '/developer.html') {
+    try {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.status(200).end(renderDeveloperHtml());
+    } catch (err) {
+      res.status(err.status || 404).json({ error: err.message });
+    }
+    return;
+  }
+  if (pathname === '/developer.js') { serveFile(res, path.join(ROOT, 'public', 'js', 'developer.js'), MIME['.js']); return; }
 
   // ---- /public/* static ----
   if (pathname === '/public' || pathname.startsWith('/public/')) {
@@ -245,6 +273,7 @@ server.listen(PORT, () => {
   console.log('');
   console.log('  Windcros Admin (LOCAL — not for production)');
   console.log('  ────────────────────────────────────────────');
+  console.log(`  Developer portal : http://localhost:${PORT}/developer`);
   console.log(`  Admin panel : http://localhost:${PORT}/admin.html`);
   console.log(`  API routes  : /api/*   (${apiCount} route${apiCount === 1 ? '' : 's'} wired from api/**)`);
   console.log(`  Supabase    : ${process.env.SUPABASE_URL ? 'configured' : 'MISSING (set in .env)'}`);
