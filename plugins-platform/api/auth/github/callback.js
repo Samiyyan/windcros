@@ -16,11 +16,15 @@ module.exports = async function handler(req, res) {
   const state = url.searchParams.get('state');
   const code = url.searchParams.get('code');
   const errorParam = url.searchParams.get('error');
-  const appUrl = env('APP_URL', '/');
+  // The developer portal is served at /developer. APP_URL is the public
+  // origin, so always send OAuth results back to that page rather than `/`.
+  const configuredOrigin = env('APP_URL');
+  const requestOrigin = `${req.headers['x-forwarded-proto'] || 'https'}://${req.headers['x-forwarded-host'] || req.headers.host}`;
+  const portalUrl = `${(configuredOrigin || requestOrigin).replace(/\/+$/, '')}/developer`;
   res.setHeader('Set-Cookie', clearStateCookie());
 
   if (errorParam || !code) {
-    res.writeHead(302, { Location: `${appUrl}?oauth=error` });
+    res.writeHead(302, { Location: `${portalUrl}?oauth=error` });
     res.end();
     return;
   }
@@ -29,7 +33,7 @@ module.exports = async function handler(req, res) {
     // 1) Verify OAuth state (login CSRF). Must be one we issued recently.
     const issued = consumeState(state, req.headers.cookie);
     if (!issued) {
-      res.writeHead(302, { Location: `${appUrl}?oauth=error` });
+      res.writeHead(302, { Location: `${portalUrl}?oauth=error` });
       res.end();
       return;
     }
@@ -39,7 +43,7 @@ module.exports = async function handler(req, res) {
     const tok = await exchangeOAuthCode(code, { redirectUri });
     const githubToken = tok.access_token;
     if (!githubToken) {
-      res.writeHead(302, { Location: `${appUrl}?oauth=error` });
+      res.writeHead(302, { Location: `${portalUrl}?oauth=error` });
       res.end();
       return;
     }
@@ -72,11 +76,11 @@ module.exports = async function handler(req, res) {
     // 5) Set HttpOnly session cookie.
     const cookie = createSession(githubToken, ghUser);
     res.setHeader('Set-Cookie', [sessionCookieHeader(cookie)]);
-    res.writeHead(302, { Location: `${appUrl}?oauth=ok` });
+    res.writeHead(302, { Location: `${portalUrl}?oauth=ok` });
     res.end();
   } catch (err) {
     console.error('[oauth-callback]', err && err.message);
-    res.writeHead(302, { Location: `${appUrl}?oauth=error` });
+    res.writeHead(302, { Location: `${portalUrl}?oauth=error` });
     res.end();
   }
 };
