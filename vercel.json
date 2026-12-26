@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "framework": null,
+  "functions": {
+    "plugins-platform/api/**/*.js": { "runtime": "nodejs20.x" }
+  },
+  "routes": [
+    { "src": "^/plugins-platform/(css|js|assets|vendor)/(.*)$", "dest": "/plugins-platform/public/$1/$2" },
+    { "src": "^/plugins-platform/api/(.*)$", "dest": "/plugins-platform/api/$1" },
+    { "src": "^/plugins-platform/(developer|workspace)(/?)$", "dest": "/plugins-platform/public/$1.html" },
+    { "src": "^/plugins-platform/?$", "dest": "/plugins-platform/public/developer.html" },
+    { "src": "^/plugins-platform/public/(.*)$", "dest": "/plugins-platform/public/$1" }
+  ],
+  "cleanUrls": true,
+  "trailingSlash": false
+}
