@@ -52,15 +52,21 @@ developer login flow. Set the allowed origin to your Vercel URL.
 > set in server-side env vars — never in the browser. The platform.js client
 > uses only the anon key + the user's own JWT.
 
-### Set your admin username
-The single account that may use the admin panel. In Supabase, auth as that
-email, then either:
-- set `ADMIN_USERNAME` equal to that user's `username` (which defaults to the
-  part before `@` of the email), **and**
-- call (once, server-side): `select public.grant_admin('<that username>');`
+### Admin login (email + password)
+The admin signs in with two server-side env vars — no email OTP needed:
 
-The backend enforces `ADMIN_USERNAME` on the gate — you can't just add a
-username field in the UI.
+- `ADMIN_EMAIL` — the allowed admin account email (e.g. `spaceairagency@gmail.com`).
+- `ADMIN_USERNAME` — used as the **admin password** for that account.
+
+When the admin enters the email + password in the panel, `/api/auth/admin-login`
+checks them in constant time on the server (never shipped to the browser),
+then signs into Supabase with those same credentials to obtain a real session.
+Admin authorization for `/api/*` is then checked server-side against
+`ADMIN_EMAIL` — you can't add a username field in the UI to become admin.
+
+The admin password in Supabase Auth must match `ADMIN_USERNAME` so the server
+can obtain a session on login. Keep them in sync. If the account doesn't exist
+in Supabase yet, `admin-login` will create it.
 
 ---
 

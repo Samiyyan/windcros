@@ -128,10 +128,29 @@ window.WCPlatform = (() => {
     },
     verifyOtp: async ({ email, token }) => {
       const r = await jsonRequest('POST', '/auth/v1/verify', { body: { email, token, type: 'email' } });
-      if (r.ok && r.data && r.data.access_token) {
-        sessionStorage.setItem('wc_platform_token', r.data.access_token);
+      if (r.ok && r.data) {
+        const access = (r.data.session && r.data.session.access_token) || r.data.access_token;
+        if (access) sessionStorage.setItem('wc_platform_token', access);
       }
       return r;
+    },
+    // Admin sign-in by email + password. Delegated to the SERVER
+    // (/api/auth/admin-login) so the password value is checked in constant time
+    // against env vars and never reaches the browser's Supabase calls.
+    signInWithPassword: async ({ email, password }) => {
+      const token = auth.getToken();
+      const r = await fetch('/api/auth/admin-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ email, password }),
+      });
+      const text = await r.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch { data = null; }
+      if (r.ok && data && (data.access_token || (data.session && data.session.access_token))) {
+        sessionStorage.setItem('wc_platform_token', data.access_token || data.session.access_token);
+      }
+      return { ok: r.ok, status: r.status, data, error: data && data.error };
     },
     signOut: () => {
       // Capture the token BEFORE clearing it so the revoke call carries the

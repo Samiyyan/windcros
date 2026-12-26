@@ -46,6 +46,21 @@ function adminUsername() {
   return env('ADMIN_USERNAME', '');
 }
 
+// The single admin sign-in email (password is ADMIN_USERNAME). These are the
+// credentials checked by the server-side admin-login gate. Never shipped to
+// the browser.
+function adminCredentials() {
+  return { email: env('ADMIN_EMAIL', ''), password: env('ADMIN_USERNAME', '') };
+}
+
+// Constant-time string comparison (avoid timing side channels on the gate).
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a || ''));
+  const bb = Buffer.from(String(b || ''));
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
 // ---------------------------------------------------------------------------
 // Sanitizers — every developer-supplied string and path goes through these.
 // ---------------------------------------------------------------------------
@@ -149,22 +164,29 @@ async function requireProfile(req, { admin = false } = {}) {
     err.status = 401;
     throw err;
   }
-  // Map auth user -> profile. If no profile exists yet, create one lazily.
-  const { data: existing } = await sb.from('profiles').select('*').eq('auth_user_id', user.id).single();
+  // Map auth user -> profile. Use the SERVICE-ROLE client for all profile
+  // reads/writes so RLS can never hide or block the admin's own row (the anon
+  // client's read policy can hide a fresh admin profile). Identity of the
+  // caller still comes from the verified JWT.
+  const adminClient = getAdminClient();
+  const { data: existing } = await adminClient.from('profiles').select('*').eq('auth_user_id', user.id).maybeSingle();
   let profile = existing;
   if (!existing) {
     const username = (user.email ? user.email.split('@')[0] : 'dev') + '-' + user.id.slice(0, 5);
-    const { data: inserted, error: ierr } = await sb.from('profiles').insert({
+    const { data: inserted, error: ierr } = await adminClient.from('profiles').insert({
       auth_user_id: user.id,
       username,
       display_name: user.user_metadata?.full_name || username,
-      email: user.email,
+      email: user.email || '',
       avatar_url: user.user_metadata?.avatar_url || null,
     }).select('*').single();
     if (ierr) { const e = new Error('Could not create profile: ' + ierr.message); e.status = 500; throw e; }
     profile = inserted;
   }
-  const isAdmin = profile.username === adminUsername() || profile.role === 'admin';
+  // Admin identity is now the admin EMAIL (ADMIN_EMAIL), not username. The
+  // password (ADMIN_USERNAME) is verified on the server by admin-login.
+  const expectedEmail = (adminCredentials().email || '').toLowerCase();
+  const isAdmin = (profile.email ? String(profile.email).toLowerCase() === expectedEmail : false) || profile.role === 'admin';
   if (admin && !isAdmin) {
     const err = new Error('Forbidden: admin only.');
     err.status = 403;
@@ -193,8 +215,8 @@ function readBody(req) {
 }
 
 module.exports = {
-  env, loadSupabase, getAdminClient, adminUsername, parseBearer, requireProfile,
-  httpError, readBody,
+  env, loadSupabase, getAdminClient, adminUsername, adminCredentials, safeEqual,
+  parseBearer, requireProfile, httpError, readBody,
   sanitizePluginId, sanitizeRelPath, sanitizeFiles, sanitizePermissions,
   sanitizeManifestFields, KNOWN_PERMISSIONS, PLUGIN_ID_RE,
 };
