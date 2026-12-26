@@ -1,0 +1,17 @@
+{
+  "name": "windcros-plugin-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Windcros Plugin Developer Platform — Vercel serverless API + Supabase backend + Electron Plugin Store integration.",
+  "scripts": {
+    "admin": "node admin.js",
+    "dev": "vercel dev",
+    "build": "node -e \"console.log('No build step needed — static pages + serverless functions.')\""
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

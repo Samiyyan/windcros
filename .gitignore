@@ -5,3 +5,7 @@ out/
 .DS_Store
 Thumbs.db
 .env
+
+# Private admin dashboard for the platform owner. Never commit, never deploy.
+plugins-platform/admin/
+plugins-platform/.env

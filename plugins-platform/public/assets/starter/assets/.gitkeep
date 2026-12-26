@@ -1,0 +1,3 @@
+This folder holds starter plugin assets for the Windcros plugin workspace and store.
+The pinned "Hello Windcros" starter is vendored here so it works offline and in the
+packaged app without network access.

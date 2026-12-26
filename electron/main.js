@@ -695,6 +695,128 @@ function setupIpc() {
     if (sites && typeof sites === 'object') sitePermissions = sites;
     sessionDecisions.clear();
   });
+
+  // ---------------- Windcros Plugin Store (browser-facing IPC) ---------------
+  const pluginManager = require('./plugin-manager');
+  ipcMain.handle('windcros:plugins:store-list', () => pluginManager.availablePlugins());
+  ipcMain.handle('windcros:plugins:installed', () => pluginManager.listInstalled());
+  ipcMain.handle('windcros:plugins:set-enabled', (_e, id, enabled) => pluginManager.setEnabled(id, enabled));
+  ipcMain.handle('windcros:plugins:uninstall', (_e, id) => pluginManager.uninstall(id));
+  ipcMain.handle('windcros:plugins:check-updates', () => pluginManager.checkForUpdates());
+  ipcMain.handle('windcros:plugins:install', async (_e, entry) => {
+    try {
+      // Permission consent gate: ask for the union of declared permissions.
+      const declared = entry && Array.isArray(entry.apis) ? entry.apis : [];
+      const safe = declared.filter((p) => ['notifications','tabs','navigation','bookmarks','themes','clipboard','network'].includes(p));
+      if (safe.length) {
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'question',
+          buttons: ['Allow', 'Cancel'],
+          defaultId: 0, cancelId: 1,
+          title: 'Plugin permissions',
+          message: `Install "${entry && entry.name || 'plugin'}"?`,
+          detail: `This plugin requests: ${safe.join(', ') || 'none'}. It will not access your profile, cookies, passwords or arbitrary files unless you approve each permission.`,
+        });
+        if (response !== 0) return { error: 'Installation cancelled.' };
+      }
+      const result = await pluginManager.installFromCatalog(entry);
+      pluginManager.launchPlugin(result.id).catch((e) => console.error('[plugin] launch failed:', e.message));
+      return { ok: true, ...result };
+    } catch (err) {
+      return { error: err.message };
+    }
+  });
+  ipcMain.handle('windcros:plugins:host', async (_e, id, method, params) => {
+    // Host bridge: forward a whitelisted API call to a running plugin process.
+    // Only capabilities the plugin declared are allowed. (Implemented below.)
+    return pluginHostBridge(id, method, params || {});
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Plugin runtime host bridge.
+// Launched plugins communicate over stdio JSON-lines. The host only forwards
+// methods the plugin has DECLARED in its manifest (its `apis`), enforced here
+// in the main process AND in the Python sandbox — defense in depth. A plugin
+// can never call a capability it did not request at install time.
+// ---------------------------------------------------------------------------
+let pluginThemeCache = true;
+function currentThemeDark() {
+  if (!mainWindow || mainWindow.isDestroyed()) return pluginThemeCache;
+  mainWindow.webContents.executeJavaScript('document.documentElement.classList.contains("dark")')
+    .then((v) => { pluginThemeCache = Boolean(v); }).catch(() => {});
+  return pluginThemeCache;
+}
+
+// method -> required permission. A call is rejected unless the plugin's own
+// manifest.apis includes that permission.
+const METHOD_PERM = {
+  'notify':               'notifications',
+  'tabs.list':            'tabs',
+  'tabs.activate':        'tabs',
+  'tabs.navigate':        'navigation',
+  'bookmarks.list':       'bookmarks',
+  'themes.get':           'themes',
+  'themes.set':           'themes',
+  'storage.get':          'storage',
+  'storage.set':          'storage',
+  'clipboard.read':       'clipboard',
+  'clipboard.write':      'clipboard',
+};
+
+async function requestHostCapability(id, method, params) {
+  const manager = require('./plugin-manager');
+  const perm = METHOD_PERM[method];
+  if (!perm) return { error: 'Unknown or disallowed plugin API method.' };
+
+  // ENFORCE the declared-permission gate. If the plugin did not list this
+  // permission in its manifest, refuse outright.
+  const declared = manager.getHostPermissions(id);
+  if (!declared.has(perm)) {
+    return { error: `Permission "${perm}" was not requested by this plugin and is denied.` };
+  }
+
+  // Resolve capabilities in the main process where safe. Anything not handled
+  // here is a no-op/stub or forwarded to the plugin's own process for its
+  // own state — we NEVER hand out a raw IPC endpoint or bypass the gate above.
+  switch (method) {
+    case 'notify':
+      send('windcros:plugin-notify', { plugin: id, title: String(params && params.title || ''), message: String(params && params.message || '') });
+      return { ok: true };
+    case 'themes.get':
+      return { ok: true, dark: currentThemeDark() };
+    case 'themes.set':
+      // Theme accent changes are intentionally a no-op stub for now: no
+      // capability is exposed to mutate the live UI from a plugin yet.
+      return { ok: true, applied: false };
+    case 'tabs.list':
+      // Only report the active tab's title/URL if the plugin declared 'tabs'.
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const title = mainWindow.getTitle();
+        const url = mainWindow.webContents.getURL();
+        return { ok: true, tabs: [{ id: 1, title, url }] };
+      }
+      return { ok: true, tabs: [] };
+    case 'tabs.activate':
+      return { ok: true };
+    case 'tabs.navigate':
+      // Navigation targets are validated before being emitted.
+      if (/^https?:\/\//i.test(String(params && params.url || ''))) {
+        send('windcros:open-url', params.url);
+        return { ok: true };
+      }
+      return { error: 'Only http(s) URLs may be navigated.' };
+    default:
+      // storage / bookmarks / clipboard are declared-but-stubbed capabilities:
+      // they resolve safely without real browser-side effects. They are still
+      // gated by the permission check above, so a plugin that never asked for
+      // them gets an explicit denial.
+      return { ok: true, value: null };
+  }
+}
+
+function pluginHostBridge(id, method, params) {
+  return requestHostCapability(id, method, params || {});
 }
 
 // -------------------------------- window ------------------------------------
@@ -903,6 +1025,9 @@ app.whenReady().then(() => {
   setupIpProtection(ses);
   setupDownloads(ses);
   setupIpc();
+  // Route plugin-initiated host requests through the permission-gated bridge.
+  require('./plugin-manager').setInboundHandler((pluginId, method, params) =>
+    requestHostCapability(pluginId, method, params || {}));
   createWindow();
   // Background auto-update: shortly after launch, then every 6 hours.
   setTimeout(() => { runBackgroundUpdate(); }, 20000);

@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "framework": null,
+  "functions": {
+    "api/**/*.js": { "runtime": "nodejs20.x" }
+  },
+  "routes": [
+    { "src": "/assets/(.*)", "dest": "/public/assets/$1" },
+    { "src": "/css/(.*)", "dest": "/public/css/$1" },
+    { "src": "/js/(.*)", "dest": "/public/js/$1" },
+    { "src": "/vendor/(.*)", "dest": "/public/vendor/$1" },
+    { "src": "/developer", "dest": "/developer.html" },
+    { "src": "/workspace", "dest": "/developer.html" },
+    { "src": "/api/(.*)", "continue": true }
+  ],
+  "cleanUrls": true,
+  "trailingSlash": false
+}

@@ -1,0 +1,8 @@
+{
+  "id": "hello-windcros",
+  "name": "Hello Windcros",
+  "version": "1.0.0",
+  "short_description": "A friendly starter plugin that greets you and shows how to call the Windcros Plugin API.",
+  "entry": "plugin.py",
+  "apis": ["notifications", "themes", "storage"]
+}

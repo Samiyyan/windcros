@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en"
+      data-supabase-url=""
+      data-supabase-anon-key=""
+      data-admin-username="">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Windcros Developer Platform</title>
+  <meta name="description" content="Build, test and publish Python plugins for the Windcros browser.">
+  <link rel="icon" type="image/png" href="assets/icon-64.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/platform.css">
+  <style>
+    /* ---- portal-specific ---- */
+    .login-shell { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; }
+    .login-card { width:min(420px,100%); }
+    .brand-lg { display:flex; align-items:center; gap:14px; margin-bottom:28px; }
+    .brand-lg img { width:52px;height:52px;border-radius:14px; }
+    .brand-lg h1 { font-size:24px; }
+    .step-hint { font-size:13px; color:var(--muted); margin-top:8px; }
+    .stat-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-bottom:24px; }
+    .stat-card { padding:20px; border-radius:14px; border:1px solid var(--border); background:var(--surface); }
+    .stat-card .n { font-family:var(--font-display); font-size:30px; font-weight:700; }
+    .stat-card .l { font-size:13px; color:var(--muted); margin-top:4px; }
+    .plugin-row { display:flex; align-items:center; gap:16px; padding:16px 18px; border:1px solid var(--border); border-radius:14px; background:var(--surface); margin-bottom:12px; }
+    .plugin-row:hover { border-color:var(--border-strong); }
+    .plugin-row .logo-box { width:46px;height:46px; }
+    .toolbar { display:flex; align-items:center; gap:10px; margin-bottom:18px; }
+    .file-tree { border:1px solid var(--border); border-radius:12px; overflow:hidden; background:#0f1220; min-width:220px; }
+    .file-tree .ft-head { padding:10px 14px; font-size:12px; color:var(--muted); border-bottom:1px solid var(--border); }
+    .file-tree .ft-item { display:flex; align-items:center; gap:8px; padding:8px 14px; cursor:pointer; font-size:13px; font-family: ui-monospace, Menlo, monospace; }
+    .file-tree .ft-item:hover { background:var(--surface-hover); }
+    .file-tree .ft-item.active { background:var(--accent-soft); color:#c7d2fe; }
+    .editor-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+    .line-meta { font-size:12px; color:var(--muted); font-family: ui-monospace, Menlo, monospace; }
+    .lines-in { display:grid; grid-template-columns:auto 1fr; font-family: ui-monospace, Menlo, monospace; font-size:13px; line-height:1.5; }
+    .lines-in .no { text-align:right; padding-right:14px; color:#4b5563; user-select:none; }
+    .lines-in textarea { width:100%; border:0; background:transparent; color:var(--ink); resize:none; outline:none; min-height:420px; padding:0; font:inherit; line-height:1.5; tab-size:2; white-space:pre; overflow:hidden; }
+    .perm-chip { display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border:1px solid var(--border); border-radius:10px; margin:0 8px 8px 0; cursor:pointer; background:var(--surface); font-size:13px; }
+    .perm-chip input { accent-color: var(--accent); }
+    .review-row { border-bottom:1px solid var(--border); padding:12px 0; }
+    .review-row:last-child { border-bottom:0; }
+    .badge-h { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; margin:18px 0 8px; }
+    .doc-block h4 { font-family:var(--font-display); font-size:15px; margin:18px 0 6px; }
+    .doc-block pre { background:#0f1220; border:1px solid var(--border); border-radius:10px; padding:12px 14px; overflow-x:auto; font-size:12.5px; }
+    code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+    .empty-icon { color: var(--accent); }
+    @media (max-width:820px){ .stat-grid{grid-template-columns:repeat(2,1fr);} }
+    @media (max-width:640px){ .stat-grid{grid-template-columns:1fr 1fr;} .file-tree{min-width:100%;} }
+    [hidden]{display:none!important;}
+  </style>
+</head>
+<body>
+<div class="atmosphere" aria-hidden="true"></div>
+
+<!-- ============================== LOGIN ============================== -->
+<main class="login-shell" id="login-gate" hidden>
+  <div class="card login-card">
+    <div class="brand-lg">
+      <img src="assets/icon-64.png" alt="Windcros">
+      <div>
+        <h1>Windcros Developer Platform</h1>
+        <div class="muted small">Build private Python plugins for the Windcros browser</div>
+      </div>
+    </div>
+    <div id="login-form">
+      <div class="field mb-2">
+        <label for="login-email">Email address</label>
+        <input class="input" id="login-email" type="email" placeholder="you@example.com" autocomplete="email">
+      </div>
+      <button class="btn btn-primary w-full" id="login-send" style="width:100%">Send one-time code</button>
+    </div>
+    <div id="verify-form" hidden>
+      <div class="field mb-2">
+        <label for="login-code">6-digit code</label>
+        <input class="input" id="login-code" type="text" inputmode="numeric" maxlength="6" placeholder="123456">
+      </div>
+      <button class="btn btn-primary w-full" id="login-verify" style="width:100%">Sign in</button>
+      <div class="step-hint"><a href="#" id="login-back">Back to email</a></div>
+    </div>
+    <div id="login-error" class="alert alert-error" hidden></div>
+    <p class="step-hint">Sign in with any email. Only the configured admin username gets admin access.</p>
+  </div>
+</main>
+
+<!-- ============================== DASHBOARD ============================== -->
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="wrap inner">
+      <a class="brand" href="#"><img src="assets/icon-64.png" alt="Windcros"> Windcros Developer <span class="sub">Platform</span></a>
+      <nav class="tabs" id="nav-tabs">
+        <a href="#" data-view="overview" class="active">Overview</a>
+        <a href="#" data-view="plugins">My Plugins</a>
+        <a href="#" data-view="docs">Documentation</a>
+      </nav>
+      <div class="row" style="margin-left:auto">
+        <span class="muted small" id="whoami"></span>
+        <button class="btn btn-ghost btn-sm" id="sign-out">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- OVERVIEW -->
+    <section id="view-overview">
+      <div style="padding:28px 0 12px">
+        <input class="input" id="new-plugin-name" placeholder="Plugin name, e.g. My Todo Helper" style="max-width:360px">
+        <button class="btn btn-primary" id="new-plugin-btn">Create Plugin</button>
+      </div>
+      <div class="badge-h">Your summary</div>
+      <div class="stat-grid">
+        <div class="stat-card"><div class="n" id="stat-total">0</div><div class="l">Total plugins</div></div>
+        <div class="stat-card"><div class="n" id="stat-drafts">0</div><div class="l">Drafts</div></div>
+        <div class="stat-card"><div class="n" id="stat-submitted">0</div><div class="l">Submitted</div></div>
+        <div class="stat-card"><div class="n" id="stat-published">0</div><div class="l">Published</div></div>
+      </div>
+      <div class="badge-h">Recent plugins</div>
+      <div id="recent-list"></div>
+      <div class="empty" id="recent-empty" hidden><div class="big empty-icon">▨</div>No plugins yet. Create your first plugin.</div>
+
+      <div class="badge-h">Notifications</div>
+      <div id="notif-list"></div>
+    </section>
+
+    <!-- MY PLUGINS -->
+    <section id="view-plugins" hidden>
+      <div style="padding:28px 0 12px; display:flex; align-items:center; gap:12px">
+        <h2 style="font-size:22px">My Plugins</h2>
+        <span class="muted small" id="plugins-count"></span>
+      </div>
+      <div id="plugins-list"></div>
+      <div class="empty" id="plugins-empty" hidden><div class="big empty-icon">▨</div>You have no plugins.</div>
+    </section>
+
+    <!-- DOCUMENTATION -->
+    <section id="view-docs" hidden style="padding:28px 0 48px">
+      <h2 style="font-size:24px; margin-bottom:8px">Windcros Python Plugin API</h2>
+      <p class="muted">Plugins run in an isolated Python sandbox and may only call the capabilities they declare in <code>manifest.json</code>.</p>
+      <div class="doc-block">
+        <h4>manifest.json</h4>
+        <pre>{
+  "id": "my-plugin-id",
+  "name": "My Plugin",
+  "version": "1.0.0",
+  "short_description": "What it does",
+  "entry": "plugin.py",
+  "apis": ["notifications", "themes", "storage"]
+}</pre>
+      </div>
+      <div class="doc-block">
+        <h4>Available permissions</h4>
+        <p class="muted small">Declare only what you need. Each is confirmed with the user at install.</p>
+        <div>
+          <span class="perm-chip"><b>notifications</b></span><span class="perm-chip"><b>tabs</b></span><span class="perm-chip"><b>navigation</b></span><span class="perm-chip"><b>bookmarks</b></span><span class="perm-chip"><b>themes</b></span><span class="perm-chip"><b>clipboard</b></span><span class="perm-chip"><b>network</b></span><span class="perm-chip"><b>storage</b></span>
+        </div>
+      </div>
+      <div class="doc-block">
+        <h4>windcros API surface</h4>
+        <pre>import windcros
+
+windcros.on_ready(callback)      # run when the plugin is ready
+windcros.log(*parts)             # console log to the Windcros host
+windcros.notify(title, message)  # notifications  -> system notification
+windcros.tabs_list()             # tabs           -> list open tabs
+windcros.tabs_activate(id)       # tabs           -> focus a tab
+windcros.navigate(url)           # navigation     -> open a URL in the active tab
+windcros.bookmarks_list()        # bookmarks      -> list bookmarks
+windcros.theme_get()             # themes         -> { dark: bool }
+windcros.theme_set(accent='#..') # themes         -> set accent
+windcros.storage_get(key)        # storage        -> per-plugin value or None
+windcros.storage_set(key, val)   # storage        -> persist a per-plugin value
+windcros.clipboard_read()        # clipboard      -> clipboard text
+windcros.clipboard_write(text)   # clipboard      -> set clipboard</pre>
+        <p class="small muted">Calling a method for an undeclared permission is refused by the sandbox — it raises a safe error instead of granting access.</p>
+      </div>
+      <div class="doc-block">
+        <h4>Guidelines</h4>
+        <ul class="small muted">
+          <li>Set a clear, human-readable <code>name</code> and a unique lowercase <code>id</code>.</li>
+          <li>Only request the permissions your plugin actually uses.</li>
+          <li>Never try to read files outside the plugin folder, the user's profile, cookies or passwords — the sandbox blocks it.</li>
+          <li>Keep plugin.py as your single entry point; import helpers from adjacent .py files.</li>
+          <li>Handle errors gracefully and log them with <code>windcros.log</code>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- WORKSPACE (full screen) -->
+    <section id="view-workspace" hidden>
+      <div style="padding:16px 0">
+        <button class="btn btn-ghost btn-sm" id="ws-back">← Back to My Plugins</button>
+        <div class="row mt-2">
+          <h2 id="ws-title" style="font-size:22px"></h2>
+          <span class="pill pill-draft" id="ws-status">draft</span>
+          <span class="muted small" id="ws-id"></span>
+        </div>
+      </div>
+
+      <div class="row" style="align-items:flex-start; margin-bottom:16px">
+        <div class="file-tree">
+          <div class="ft-head">Files</div>
+          <div id="ws-files"></div>
+          <div style="padding:10px 14px; font-size:13px; display:flex; gap:8px; border-top:1px solid var(--border)">
+            <input class="input" id="ws-newfile" placeholder="newfile.py" style="font-size:12px; padding:6px 8px">
+            <button class="btn btn-ghost btn-sm" id="ws-addfile">Add</button>
+          </div>
+        </div>
+        <div class="grow">
+          <div class="editor-header">
+            <span class="line-meta" id="ws-filename">plugin.py</span>
+            <div class="row" style="gap:8px">
+              <span class="small muted" id="ws-saved"></span>
+              <button class="btn btn-ghost btn-sm" id="ws-save">Save</button>
+              <button class="btn btn-primary btn-sm" id="ws-submit">Submit for review</button>
+            </div>
+          </div>
+          <div class="lines-in">
+            <div class="no" id="lines"></div>
+            <textarea id="ws-code" spellcheck="false" aria-label="Plugin source code"></textarea>
+          </div>
+          <div id="ws-meta" style="margin-top:18px"></div>
+        </div>
+      </div>
+
+      <div class="row mt-3" id="ws-history" style="margin-bottom:40px"></div>
+      <div id="ws-msg" style="margin-bottom:24px"></div>
+    </section>
+  </main>
+</div>
+
+<div id="toast-wrap"></div>
+<script src="js/platform.js"></script>
+<script src="js/developer.js"></script>
+</body>
+</html>

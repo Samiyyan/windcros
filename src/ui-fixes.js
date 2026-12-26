@@ -127,7 +127,188 @@
   new MutationObserver(scheduleNotepadSync).observe(document.body, { childList: true, subtree: true });
   syncNotepad();
 
+  // --------------------------- Plugin Store ---------------------------
+  // A "Plugins" button beside Open Notepad opens the in-app Plugin Store:
+  //   - Browse published plugins from the catalog
+  //   - Install (with a permission-consent confirmation)
+  //   - Manage installed: enable/disable/uninstall + check for updates
+  //   - Toggle between "Store" and "Installed" views
   const desktop = window.windcrosDesktop;
+  const pluginApi = desktop && desktop.pluginApi;
+  const pluginsFab = document.createElement('button');
+  pluginsFab.id = 'wc-plugins-fab';
+  pluginsFab.type = 'button';
+  pluginsFab.hidden = true;
+  pluginsFab.setAttribute('aria-expanded', 'false');
+  pluginsFab.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></svg><span>Plugins</span>';
+  pluginsFab.addEventListener('click', () => { document.body.classList.toggle('wc-store-open'); renderStore(); });
+  document.body.appendChild(pluginsFab);
+
+  document.addEventListener('mousedown', (event) => {
+    if (!document.body.classList.contains('wc-store-open')) return;
+    const panel = document.getElementById('wc-plugin-store');
+    if (panel && !panel.contains(event.target) && event.target !== pluginsFab) {
+      document.body.classList.remove('wc-store-open');
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && document.body.classList.contains('wc-store-open')) {
+      document.body.classList.remove('wc-store-open');
+    }
+  });
+
+  let storeView = 'store';
+  let storeCatalog = [];
+  let storeInstalled = [];
+
+  function syncPluginsFab() {
+    const onHome = location.hash === '' || !location.hash.startsWith('#/');
+    pluginsFab.hidden = !onHome;
+  }
+  window.addEventListener('hashchange', syncPluginsFab);
+  setInterval(syncPluginsFab, 1500);
+  syncPluginsFab();
+
+  function storeToast(message, type = 'info') {
+    const wrap = document.getElementById('wc-store-toasts') || (() => {
+      const w = document.createElement('div'); w.id = 'wc-store-toasts'; document.body.appendChild(w); return w;
+    })();
+    const el = document.createElement('div');
+    el.className = 'wc-store-toast wc-store-toast-' + type;
+    el.textContent = message;
+    wrap.appendChild(el);
+    setTimeout(() => el.remove(), 3800);
+  }
+
+  async function renderStore() {
+    if (!pluginApi) return;
+    let panel = document.getElementById('wc-plugin-store');
+    if (!panel) {
+      panel = document.createElement('section');
+      panel.id = 'wc-plugin-store';
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-label', 'Plugin Store');
+      panel.innerHTML = `
+        <header class="wc-store-head">
+          <strong>Windcros Plugins</strong>
+          <div class="wc-store-tabs">
+            <button type="button" data-view="store" class="active">Store</button>
+            <button type="button" data-view="installed">Installed</button>
+          </div>
+          <button type="button" class="wc-store-close" aria-label="Close">&times;</button>
+        </header>
+        <div class="wc-store-toolbar">
+          <input type="search" class="wc-store-search" placeholder="Search plugins…" aria-label="Search plugins">
+          <button type="button" class="wc-store-refresh" aria-label="Check for updates">↻ Check updates</button>
+        </div>
+        <div class="wc-store-body"><div class="wc-store-loading">Loading…</div></div>
+      `;
+      document.body.appendChild(panel);
+      panel.querySelector('.wc-store-close').addEventListener('click', () => document.body.classList.remove('wc-store-open'));
+      panel.querySelectorAll('.wc-store-tabs button').forEach((btn) =>
+        btn.addEventListener('click', () => {
+          storeView = btn.dataset.view;
+          panel.querySelectorAll('.wc-store-tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+          paintStore();
+        }));
+      panel.querySelector('.wc-store-search').addEventListener('input', (e) => paintStore(e.target.value));
+      panel.querySelector('.wc-store-refresh').addEventListener('click', async (ev) => {
+        const btn = ev.currentTarget; btn.disabled = true;
+        const updates = await pluginApi.pluginCheckUpdates().catch(() => []);
+        btn.disabled = false;
+        if (updates && updates.length) storeToast(`Updates available: ${updates.map((u) => u.newVersion).join(', ')}`, 'info');
+        else storeToast('All plugins are up to date.', 'success');
+      });
+    }
+    document.body.classList.add('wc-store-open');
+    storeCatalog = await pluginApi.storeGetCatalog().catch(() => []);
+    storeInstalled = await pluginApi.pluginListInstalled().catch(() => []);
+    paintStore();
+  }
+
+  function paintStore(filter = '') {
+    const panel = document.getElementById('wc-plugin-store');
+    if (!panel) return;
+    const body = panel.querySelector('.wc-store-body');
+    const q = (filter || panel.querySelector('.wc-store-search').value || '').toLowerCase();
+    if (storeView === 'store') {
+      const list = storeCatalog.filter((p) => !q || (p.name || '').toLowerCase().includes(q) || (p.short_description || '').toLowerCase().includes(q));
+      if (!list.length) { body.innerHTML = '<div class="wc-store-empty">No plugins published yet.</div>'; return; }
+      body.innerHTML = list.map((p) => {
+        const isInstalled = storeInstalled.some((i) => i.id === p.id);
+        return `<article class="wc-store-card" data-id="${escapeAttr(p.id)}">
+          <div class="wc-store-logo">${logoHtml(p.logo, p.name)}</div>
+          <div class="wc-store-info">
+            <div class="wc-store-name">${escapeHtml(p.name)} <span class="wc-store-ver">v${escapeHtml(p.version)}</span></div>
+            <div class="wc-store-dev">by ${escapeHtml(p.developer || 'Windcros')}</div>
+            <div class="wc-store-desc">${escapeHtml(p.short_description || '')}</div>
+            <div class="wc-store-perms">${(p.apis || []).map((a) => `<span>${escapeHtml(a)}</span>`).join('')}</div>
+          </div>
+          <div class="wc-store-actions">
+            ${isInstalled
+              ? '<span class="wc-store-installed">Installed</span>'
+              : `<button type="button" class="wc-store-install" data-id="${escapeAttr(p.id)}">Install</button>`}
+          </div>
+        </article>`;
+      }).join('');
+      body.querySelectorAll('.wc-store-install').forEach((btn) => btn.addEventListener('click', () => installPrompt(btn.dataset.id)));
+    } else {
+      storeInstalled = storeInstalled || [];
+      if (!storeInstalled.length) { body.innerHTML = '<div class="wc-store-empty">No plugins installed yet.</div>'; return; }
+      body.innerHTML = storeInstalled.map((i) => {
+        const m = i.manifest || {};
+        return `<article class="wc-store-card" data-id="${escapeAttr(i.id)}">
+          <div class="wc-store-logo">${logoHtml(i.logo || m.logo, m.name || i.id)}</div>
+          <div class="wc-store-info">
+            <div class="wc-store-name">${escapeHtml(m.name || i.id)} <span class="wc-store-ver">v${escapeHtml(m.version || '')}</span></div>
+            <div class="wc-store-dev">${escapeHtml((m.apis || []).join(', ') || 'no permissions')}</div>
+            <div class="wc-store-desc">${escapeHtml(m.short_description || '')}</div>
+          </div>
+          <div class="wc-store-actions">
+            <label class="wc-store-switch"><input type="checkbox" data-enable="${escapeAttr(i.id)}" ${i.enabled ? 'checked' : ''}><span></span></label>
+            <button type="button" class="wc-store-uninstall" data-id="${escapeAttr(i.id)}">Uninstall</button>
+          </div>
+        </article>`;
+      }).join('');
+      body.querySelectorAll('.wc-store-switch input').forEach((cb) => cb.addEventListener('change', (e) => {
+        pluginApi.pluginSetEnabled(cb.dataset.enable, cb.checked).then(() => storeToast(cb.checked ? 'Plugin enabled' : 'Plugin disabled'));
+      }));
+      body.querySelectorAll('.wc-store-uninstall').forEach((btn) => btn.addEventListener('click', async () => {
+        if (!window.confirm('Uninstall this plugin?')) return;
+        const r = await pluginApi.pluginUninstall(btn.dataset.id).catch(() => ({ error: 'failed' }));
+        if (r && r.error && !r.ok) storeToast(r.error, 'error');
+        else { storeToast('Plugin uninstalled.'); storeInstalled = await pluginApi.pluginListInstalled().catch(() => []); paintStore(); }
+      }));
+    }
+  }
+
+  function logoHtml(src, name) {
+    if (src) return `<img src="${escapeAttr(src)}" alt="" loading="lazy">`;
+    return `<span class="wc-store-logo-fallback">${escapeHtml((name || '?').charAt(0).toUpperCase())}</span>`;
+  }
+  function escapeHtml(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function escapeAttr(s) { return escapeHtml(s); }
+
+  async function installPrompt(id) {
+    const p = storeCatalog.find((c) => c.id === id);
+    if (!p) return;
+    const perms = (p.apis || []).join(', ') || 'none';
+    if (window.confirm(`Install "${p.name}"?\n\nThis plugin requests permissions: ${perms}\nIt runs in an isolated sandbox.`)) {
+      const r = await pluginApi.pluginInstall(p).catch(() => ({ error: 'Install failed.' }));
+      if (r && r.error && !r.ok) storeToast(r.error, 'error');
+      else {
+        storeToast(`Installed ${p.name}`, 'success');
+        storeInstalled = await pluginApi.pluginListInstalled().catch(() => []);
+        paintStore();
+      }
+    }
+  }
+
+  // Listen for plugin-originated notifications and surface them as toasts.
+  if (desktop && typeof desktop.onPluginNotify === 'function') {
+    desktop.onPluginNotify((n) => { if (n) storeToast(`${n.plugin}: ${n.title || n.message || ''}`, 'info'); });
+  }
+
   if (!desktop || typeof desktop.onDownloadEvent !== 'function') return;
 
   desktop.onDownloadEvent((item) => {
