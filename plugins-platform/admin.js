@@ -159,6 +159,10 @@ function serveFile(res, abs, contentType) {
   fs.readFile(abs, (err, buf) => {
     if (err) { res.status(404).json({ error: 'Not found' }); return; }
     res.setHeader('Content-Type', contentType);
+    // No caching: the admin/developer UIs are actively developed and the
+    // runner has no build cache-busting — stale JS/HTML must never linger.
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     res.status(200).end(buf);
   });
 }
@@ -247,6 +251,12 @@ const server = http.createServer((req, nodeRes) => {
     return;
   }
   if (pathname === '/developer.js') { serveFile(res, path.join(ROOT, 'public', 'js', 'developer.js'), MIME['.js']); return; }
+
+  // ---- favicon (serve the brand icon; avoids a 404 for browsers that probe it) ----
+  if (pathname === '/favicon.ico' || pathname === '/favicon.png') {
+    const icon = path.join(ROOT, 'public', 'assets', 'icon-64.png');
+    if (fs.existsSync(icon)) { serveFile(res, icon, 'image/png'); return; }
+  }
 
   // ---- /public/* static ----
   if (pathname === '/public' || pathname.startsWith('/public/')) {
