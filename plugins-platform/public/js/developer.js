@@ -208,6 +208,19 @@ async function submitForReview() {
 
 // ------------------------------ init / listeners -------------------------------
 async function init() {
+  // Surface a clear message when the app is served somewhere that has no
+  // /api/config (e.g. a plain static server / Live Server). Without config the
+  // Supabase URL/anon key never load and email OTP can't work.
+  const cfg = P.getConfig();
+  if (!cfg.url) {
+    await P.refreshConfig();
+    if (!P.getConfig().url) {
+      showLogin();
+      const err = $('#login-error');
+      err.textContent = 'No backend config reached (/api/config failed). Serve this app via the local runner: `npm run admin` then open /developer, or deploy to Vercel.';
+      err.hidden = false;
+    }
+  }
   $('#login-send').addEventListener('click', async () => {
     const email = $('#login-email').value.trim();
     if (!/^\S+@\S+$/.test(email)) { toast('Enter a valid email', 'warn'); return; }

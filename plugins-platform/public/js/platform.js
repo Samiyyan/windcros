@@ -16,7 +16,10 @@ window.WCPlatform = (() => {
     adminUsername: document.documentElement.dataset.adminUsername || '',
   };
 
+  cfg.configError = null;
   // Hydrate config from the same-origin /api/config endpoint (safe, public).
+  // This endpoint is served by the local runner and by Vercel. A plain static
+  // server (e.g. Live Server) has no /api/config, so we surface a clear error.
   async function refreshConfig() {
     try {
       const r = await fetch('/api/config');
@@ -25,8 +28,14 @@ window.WCPlatform = (() => {
         if (c.supabaseUrl) cfg.url = c.supabaseUrl;
         if (c.supabaseAnonKey) cfg.anonKey = c.supabaseAnonKey;
         if (c.adminUsername) cfg.adminUsername = c.adminUsername;
+        cfg.configError = null;
+      } else {
+        cfg.configError = `/api/config returned HTTP ${r.status}`;
       }
-    } catch { /* keep current config */ }
+    } catch {
+      cfg.configError = 'Could not reach /api/config on this origin. ' +
+        'Serve this app via the local runner (npm run admin -> /developer) or deploy to Vercel.';
+    }
   }
 
   const REALTIME = {
